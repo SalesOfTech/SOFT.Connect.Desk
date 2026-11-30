@@ -275,7 +275,7 @@ jobs:
         run: .github/scripts/build-windows-msi.ps1 -Role $env:BUILD_ROLE -Platform x64
 
       - name: Test Windows x64 EXE installation and upgrade
-        if: github.ref_type == 'tag'
+        if: github.event_name != 'workflow_dispatch' || inputs.package != 'portable'
         shell: pwsh
         run: .github/scripts/test-windows-install.ps1 -Role $env:BUILD_ROLE -Architecture x64
 
@@ -403,7 +403,7 @@ jobs:
         run: .github/scripts/build-windows-msi.ps1 -Role $env:BUILD_ROLE -Platform ARM64
 
       - name: Test Windows ARM64 EXE installation and upgrade
-        if: github.ref_type == 'tag'
+        if: github.event_name != 'workflow_dispatch' || inputs.package != 'portable'
         shell: pwsh
         run: .github/scripts/test-windows-install.ps1 -Role $env:BUILD_ROLE -Architecture arm64
 

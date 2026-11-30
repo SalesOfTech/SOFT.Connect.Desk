@@ -11,7 +11,18 @@ $registry = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$app"
 $installed = Join-Path $env:ProgramFiles "$app\$app.exe"
 $dist = Join-Path $PSScriptRoot "..\..\dist\windows"
 $archPart = if ($Architecture -eq "arm64") { "arm64-" } else { "" }
-$releaseVersion = $env:GITHUB_REF_NAME.TrimStart('v').Replace('-', '.')
+$version = if ($env:SOFT_CONNECT_BUILD_VERSION) {
+    $env:SOFT_CONNECT_BUILD_VERSION.TrimStart('v')
+}
+elseif ($env:GITHUB_REF_TYPE -ceq "tag") {
+    $env:GITHUB_REF_NAME.TrimStart('v')
+}
+else {
+    $match = Select-String -LiteralPath (Join-Path $PSScriptRoot "..\..\Cargo.toml") -Pattern '^version = "([^"]+)"$' |
+        Select-Object -First 1
+    $match.Matches[0].Groups[1].Value
+}
+$releaseVersion = $version.Replace('-', '.')
 $patchNumber = [int]($releaseVersion.Split('.')[2])
 
 function Wait-ForInstall([scriptblock]$Condition, [string]$Description) {
@@ -20,6 +31,17 @@ function Wait-ForInstall([scriptblock]$Condition, [string]$Description) {
         if (& $Condition) { return }
         Start-Sleep -Seconds 2
     } while ($timer.Elapsed.TotalSeconds -lt 150)
+    $state = Get-ItemProperty -LiteralPath $registry -ErrorAction SilentlyContinue
+    Write-Host "Actual registry: DisplayVersion=$($state.DisplayVersion); VersionBuild=$($state.VersionBuild); WindowsInstaller=$($state.WindowsInstaller); InstallLocation=$($state.InstallLocation)"
+    foreach ($file in @($installed, (Join-Path (Split-Path $installed) "libsoftconnectdesk.dll"))) {
+        if (Test-Path -LiteralPath $file) {
+            Write-Host "${file} SHA256: $((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)"
+        }
+    }
+    Get-ChildItem -LiteralPath (Join-Path $env:APPDATA $app) -Recurse -Filter "*.log" -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Directory.Name -in @("update", "silent-install", "uninstall") } |
+        Select-String -Pattern "Failed with error:|Installation failed|Failed to uninstall|installer handoff|Update completed" |
+        Select-Object -Last 20 | ForEach-Object { Write-Host $_.Line }
     throw "Timed out waiting for $Description"
 }
 
@@ -28,6 +50,21 @@ function Start-Desk([string]$Path, [string[]]$Arguments) {
     try {
         # The self-extracting EXE launches the installed runner asynchronously.
         if (-not $process.WaitForExit(90000)) { throw "Did not exit: $Path $Arguments" }
+        if ($process.ExitCode -ne 0 -and $Arguments[0] -ne "--uninstall") {
+            throw "Exit $($process.ExitCode): $Path $Arguments"
+        }
+        # The launcher only exits after spawning the inner process. Do not start
+        # the next operation while the previous installer is still changing files.
+        Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id) AND Name='$app.exe'" |
+            ForEach-Object {
+                $child = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+                if ($child) {
+                    try {
+                        if (-not $child.WaitForExit(90000)) { throw "Inner runner did not exit: $Path $Arguments" }
+                    }
+                    finally { $child.Dispose() }
+                }
+            }
     }
     finally {
         $process.Dispose()
@@ -37,6 +74,7 @@ function Start-Desk([string]$Path, [string[]]$Arguments) {
 function Assert-NewInstall([string]$RoleName) {
     $bundle = Join-Path $dist "$RoleName\bundle\libsoftconnectdesk.dll"
     $expectedHash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash
+    Write-Host "Expected $RoleName $Architecture $version DLL SHA256: $expectedHash"
     $installedDll = Join-Path (Split-Path $installed) "libsoftconnectdesk.dll"
     Wait-ForInstall {
         $state = Get-ItemProperty -LiteralPath $registry -ErrorAction SilentlyContinue
@@ -66,6 +104,7 @@ Wait-ForInstall {
     $state = Get-ItemProperty -LiteralPath $registry -ErrorAction SilentlyContinue
     $state.DisplayVersion -like "1.4.9*" -and (Test-Path -LiteralPath $installed)
 } "the v1.4.9-soft.6 installation"
+Write-Host "Installed the v1.4.9-soft.6 EXE baseline on $Architecture ($upgradeRole)"
 Start-Desk (Join-Path $dist "$upgradeRole\$oldName") @("--update")
 Assert-NewInstall $upgradeRole
 Write-Host "EXE upgrade passed on $Architecture ($upgradeRole, v1.4.9-soft.6 -> $releaseVersion)"
