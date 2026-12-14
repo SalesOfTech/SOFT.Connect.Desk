@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_hbb/desktop/widgets/operator_mcp_app.dart';
+import 'package:flutter_hbb/desktop/widgets/operator_mcp_dialog.dart';
 import 'package:flutter_hbb/desktop/widgets/operator_mcp_server.dart';
+import 'package:flutter_hbb/desktop/widgets/operator_mcp_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _key = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -45,6 +48,22 @@ void main() {
   tearDown(() async {
     client.close(force: true);
     await server.close();
+  });
+
+  test('saved Operator settings generate the same secret-free Codex config', () {
+    expect(const OperatorMcpSettingsPanel().key, isNull);
+    expect(showOperatorMcp, isA<Function>());
+    const saved = OperatorMcpSettings(
+      enabled: true, network: true, address: '192.168.0.50',
+      hostname: 'operator.example.test', port: 47136,
+    );
+    final reloaded = OperatorMcpSettings.read(saved.encode());
+    expect(reloaded.enabled, isTrue);
+    expect(reloaded.codexConfig, saved.codexConfig);
+    expect(reloaded.url, 'https://operator.example.test:47136/mcp');
+    expect(reloaded.codexConfig, contains('bearer_token_env_var = "SOFT_DESK_MCP_TOKEN"'));
+    expect(reloaded.codexConfig, isNot(contains(_key)));
+    expect(const OperatorMcpSettings().url, 'http://127.0.0.1:47135/mcp');
   });
 
   test('refuses requests without the key or with a web origin', () async {
