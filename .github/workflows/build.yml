@@ -203,6 +203,13 @@ jobs:
         with:
           version: "15.0.6"
 
+      - name: Provide ZIP extraction for Flutter on Windows
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            cygpath -aw "$GITHUB_WORKSPACE/.github/scripts/windows-zip-tools" >> "$GITHUB_PATH"
+          fi
+
       - name: Install Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with:

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Fallback for the exact command used by the pinned Flutter setup action.
+if [[ $# != 5 || "$1" != -q || "$2" != -o || "$4" != -d ]]; then
+    echo "Expected: unzip -q -o archive.zip -d destination" >&2
+    exit 2
+fi
+
+system_tar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+archive="$(cygpath -aw "$3")"
+target="$(cygpath -aw "$5")"
+exec env MSYS2_ARG_CONV_EXCL='*' "$system_tar" -xf "$archive" -C "$target"
