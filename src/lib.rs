@@ -48,6 +48,8 @@ mod auth_2fa;
     not(any(target_os = "android", target_os = "ios"))
 ))]
 mod operator_auth;
+#[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+mod operator_mcp;
 mod trusted_devices;
 #[cfg(not(target_os = "ios"))]
 mod clipboard;
