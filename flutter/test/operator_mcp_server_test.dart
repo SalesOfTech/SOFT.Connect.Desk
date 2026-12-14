@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 Future<(int, Map<String, dynamic>?)> _post(
     HttpClient client, OperatorMcpServer server, Map<String, Object> message,
-    {bool authenticate = true, String? origin}) async {
+    {bool authenticate = true, String? origin, String? host}) async {
   final request = await client.postUrl(Uri.parse(server.endpoint));
   request.headers.contentType = ContentType.json;
   request.headers.set(HttpHeaders.acceptHeader, 'application/json, text/event-stream');
@@ -14,6 +14,7 @@ Future<(int, Map<String, dynamic>?)> _post(
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${server.secret}');
   }
   if (origin != null) request.headers.set('origin', origin);
+  if (host != null) request.headers.set(HttpHeaders.hostHeader, host);
   request.write(jsonEncode(message));
   final response = await request.close();
   final result = await response.transform(utf8.decoder).join();
@@ -97,4 +98,57 @@ void main() {
     expect(status, HttpStatus.accepted);
     expect(body, isNull);
   });
+
+  test('network mode refuses a wildcard address instead of falling back to HTTP', () async {
+    await expectLater(
+      OperatorMcpServer.start(
+        (_, __) async => {},
+        network: const OperatorMcpNetwork(
+          bindAddress: '0.0.0.0', certificateChain: '', privateKey: '',
+        ),
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('network mode uses verified TLS and keeps the Host and token restrictions', () async {
+    final addresses = await OperatorMcpNetwork.availableAddresses();
+    expect(addresses, isNotEmpty, reason: 'GitHub runner needs a private IPv4 interface');
+    final address = addresses.first;
+    final fixture = await Directory.systemTemp.createTemp('desk-mcp-tls-');
+    addTearDown(() => fixture.delete(recursive: true));
+    final cert = '${fixture.path}/certificate.pem';
+    final key = '${fixture.path}/private.pem';
+    final generated = await Process.run('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=$address', '-addext', 'subjectAltName=IP:$address',
+      '-keyout', key, '-out', cert,
+    ]);
+    expect(generated.exitCode, 0, reason: 'Could not create the temporary test certificate');
+    final secure = await OperatorMcpServer.start(
+      (_, __) async => {'shared': true},
+      network: OperatorMcpNetwork(
+        bindAddress: address, certificateChain: cert, privateKey: key,
+      ),
+    );
+    addTearDown(secure.close);
+    final secureClient = HttpClient(
+        context: SecurityContext()..setTrustedCertificates(cert));
+    addTearDown(() => secureClient.close(force: true));
+    expect(Uri.parse(secure.endpoint).scheme, 'https');
+    expect(Uri.parse(secure.endpoint).host, address);
+    const request = {
+      'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+      'params': {'name': 'desk_status'},
+    };
+    final (ok, reply) = await _post(secureClient, secure, request);
+    expect(ok, HttpStatus.ok);
+    expect(reply!['result']['content'][0]['text'], '{"shared":true}');
+    final (forbidden, _) =
+        await _post(secureClient, secure, request, host: 'different.invalid');
+    expect(forbidden, HttpStatus.forbidden);
+    final (unauthorized, _) =
+        await _post(secureClient, secure, request, authenticate: false);
+    expect(unauthorized, HttpStatus.unauthorized);
+  }, skip: !Platform.isLinux);
 }

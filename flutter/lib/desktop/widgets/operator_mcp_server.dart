@@ -8,8 +8,53 @@ typedef OperatorMcpCall = Future<Map<String, dynamic>> Function(
   Map<String, dynamic> arguments,
 );
 
+class OperatorMcpNetwork {
+  const OperatorMcpNetwork({
+    required this.bindAddress,
+    required this.certificateChain,
+    required this.privateKey,
+    this.hostname,
+  });
+
+  final String bindAddress;
+  final String certificateChain;
+  final String privateKey;
+  final String? hostname;
+
+  static bool _isPrivateIpv4(InternetAddress address) {
+    if (address.type != InternetAddressType.IPv4) return false;
+    final octets = address.rawAddress;
+    return octets[0] == 10 ||
+        (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) ||
+        (octets[0] == 192 && octets[1] == 168) ||
+        (octets[0] == 100 && octets[1] >= 64 && octets[1] <= 127);
+  }
+
+  static Future<List<String>> availableAddresses() async {
+    final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    return interfaces
+        .expand((adapter) => adapter.addresses)
+        .where(_isPrivateIpv4)
+        .map((address) => address.address)
+        .toSet()
+        .toList()
+      ..sort();
+  }
+
+  static final _label = RegExp(r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$');
+
+  String _endpointHost() {
+    final value = hostname?.trim();
+    if (value == null || value.isEmpty) return bindAddress;
+    if (value.length > 253 || !value.split('.').every(_label.hasMatch)) {
+      throw const FormatException('Enter the HTTPS hostname without a port or path.');
+    }
+    return value.toLowerCase();
+  }
+}
+
 class OperatorMcpServer {
-  OperatorMcpServer._(this._http, this._secret, this._call);
+  OperatorMcpServer._(this._http, this._secret, this._call, this._endpoint);
 
   static const _path = '/mcp';
   static const _versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -17,20 +62,40 @@ class OperatorMcpServer {
   final HttpServer _http;
   final String _secret;
   final OperatorMcpCall _call;
+  final Uri _endpoint;
   bool _busy = false;
   bool _closing = false;
 
-  String get endpoint => 'http://127.0.0.1:${_http.port}$_path';
+  String get endpoint => _endpoint.toString();
+  bool get networkEnabled => _endpoint.scheme == 'https';
   String get secret => _secret;
 
-  static Future<OperatorMcpServer> start(OperatorMcpCall call) async {
+  static Future<OperatorMcpServer> start(OperatorMcpCall call,
+      {OperatorMcpNetwork? network}) async {
     final random = Random.secure();
     final secret = base64Url
         .encode(List.generate(32, (_) => random.nextInt(256)))
         .replaceAll('=', '');
-    final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final HttpServer http;
+    final String host;
+    if (network == null) {
+      host = InternetAddress.loopbackIPv4.address;
+      http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    } else {
+      if (!(await OperatorMcpNetwork.availableAddresses()).contains(network.bindAddress)) {
+        throw const FormatException('Select a private IPv4 address assigned to this computer.');
+      }
+      host = network._endpointHost();
+      final tls = SecurityContext()
+        ..useCertificateChain(network.certificateChain)
+        ..usePrivateKey(network.privateKey);
+      http = await HttpServer.bindSecure(
+          InternetAddress(network.bindAddress), 0, tls, backlog: 8);
+    }
     http.idleTimeout = const Duration(seconds: 10);
-    final server = OperatorMcpServer._(http, secret, call);
+    final endpoint = Uri(
+        scheme: network == null ? 'http' : 'https', host: host, port: http.port, path: _path);
+    final server = OperatorMcpServer._(http, secret, call, endpoint);
     http.listen((request) => unawaited(server._handle(request)));
     return server;
   }
@@ -74,8 +139,8 @@ class OperatorMcpServer {
         return await _reply(response, HttpStatus.gone);
       }
       if (request.headers['origin'] != null ||
-          request.headers.value(HttpHeaders.hostHeader) !=
-              '127.0.0.1:${_http.port}') {
+          request.headers.value(HttpHeaders.hostHeader)?.toLowerCase() !=
+              _endpoint.authority) {
         return await _reply(response, HttpStatus.forbidden);
       }
       if (request.uri.path != _path || request.uri.hasQuery) {
