@@ -183,4 +183,18 @@ mod tests {
         assert_eq!(lease.end_if_expired(expired), Cleanup::UnblockAndClose);
         assert!(!lease.can_view(&1, expired));
     }
+
+    #[test]
+    fn returning_control_does_not_change_the_other_session() {
+        let now = Instant::now();
+        let mut first = Lease::new(1, now);
+        let second = Lease::new(2, now);
+        assert_eq!(first.request_lock(&1, true, now), Ok(()));
+        assert_eq!(first.confirm_from_operator_ui(&1, now), Ok(()));
+        assert!(first.can_control(&1, true, now));
+        assert!(!second.can_control(&2, true, now));
+        assert_eq!(first.end(), Cleanup::UnblockAndClose);
+        assert!(!first.can_view(&1, now));
+        assert!(second.can_view(&2, now));
+    }
 }

@@ -32,7 +32,7 @@ hwcodec = ["scrap/hwcodec"]
 vram = ["scrap/vram"]
 mediacodec = ["scrap/mediacodec"]
 soft-connect-support = ["hbb_common/soft-connect-support"]
-soft-connect-operator = ["hbb_common/soft-connect-operator", "dep:security-framework"]
+soft-connect-operator = ["hbb_common/soft-connect-operator", "dep:security-framework", "dep:rcgen"]
 drm = ["scrap/drm"]
 # The display wake, as its OWN compile gate on top of `drm`. Everything else in the drm backend
 # READS (it captures a scanout); the wake WRITES, injecting one synthetic pointer event from the
@@ -154,6 +154,7 @@ windows = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+rcgen = { version = "=0.13.2", optional = true }
 winreg = "0.11"
 windows-service = "0.6"
 virtual_display = { path = "libs/virtual_display" }

@@ -2769,6 +2769,10 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+    if let Some(value) = crate::operator_mcp::app_call(&key) {
+        return value;
+    }
     if key == "soft-connect-role" {
         if cfg!(feature = "soft-connect-operator") {
             return "operator".to_owned();

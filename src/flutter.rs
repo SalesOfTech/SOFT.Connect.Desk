@@ -2343,6 +2343,13 @@ pub mod sessions {
         SESSIONS.read().unwrap().values().cloned().collect()
     }
 
+    #[cfg(all(windows, feature = "soft-connect-operator"))]
+    pub(crate) fn operator_mcp_tab_ids(session: &FlutterSession) -> Vec<SessionID> {
+        session.ui_handler.session_handlers.read()
+            .map(|handlers| handlers.keys().copied().collect())
+            .unwrap_or_default()
+    }
+
     #[inline]
     #[cfg(not(target_os = "ios"))]
     pub fn has_sessions_running(conn_type: ConnType) -> bool {

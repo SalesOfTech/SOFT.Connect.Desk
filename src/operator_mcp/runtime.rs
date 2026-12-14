@@ -4,7 +4,7 @@ use super::{
     lease::{Cleanup, Lease, LeaseError},
 };
 use crate::{
-    client::Data,
+    client::{Data, Interface},
     flutter::{sessions, FlutterSession},
     flutter_ffi::SessionID,
 };
@@ -13,7 +13,8 @@ use hbb_common::tokio::sync::mpsc::UnboundedSender;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    sync::{Mutex, MutexGuard},
+    collections::HashMap,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
@@ -23,6 +24,8 @@ const WATCH_TICK: Duration = Duration::from_millis(200);
 const MAX_FRAME_AGE: Duration = Duration::from_secs(30);
 const INPUT_INTERVAL: Duration = Duration::from_millis(120);
 const NOT_SHARED: &str = "This session is not shared with Codex.";
+const SESSION_CLOSED: &str = "This session is closed or no longer exists. Run desk_sessions again.";
+const SERVER_OFF: &str = "Enable the Codex (MCP) server in Operator settings first.";
 const TARGET_UNAVAILABLE: &str = "The original Windows connection is not available.";
 const OPERATOR_UNAUTHORIZED: &str = "Sign in to Operator first.";
 
@@ -57,22 +60,53 @@ struct Active {
     last_input: Option<Instant>,
 }
 
-static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+lazy_static::lazy_static! {
+    static ref ACTIVE: Mutex<HashMap<SessionID, Active>> = Mutex::new(HashMap::new());
+}
+static LISTENING: AtomicBool = AtomicBool::new(false);
 
-fn active() -> Result<MutexGuard<'static, Option<Active>>, &'static str> {
+fn active() -> Result<MutexGuard<'static, HashMap<SessionID, Active>>, &'static str> {
     ACTIVE.lock().map_err(|_| "MCP sharing is unavailable.")
 }
 
-impl Active {
-    fn primary_display(&self) -> bool {
-        self.session.lc.read().is_ok_and(|config| {
-            config.peer_info.as_ref().is_some_and(|peer| {
-                matches!(peer.displays.as_slice(), [display] if display.x == 0 && display.y == 0
-                    && display.width > 0 && display.height > 0)
-            })
-        })
+pub(super) fn set_listening(listening: bool) -> Result<Value, &'static str> {
+    let mut shares = active()?;
+    LISTENING.store(listening, Ordering::Release);
+    if !listening {
+        for (_, share) in shares.drain() {
+            share.close();
+        }
     }
+    Ok(json!({ "listening": listening }))
+}
 
+fn require_operator() -> Result<(), &'static str> {
+    if !LISTENING.load(Ordering::Acquire) {
+        return Err(SERVER_OFF);
+    }
+    if !crate::operator_auth::is_authorized() {
+        return Err(OPERATOR_UNAUTHORIZED);
+    }
+    Ok(())
+}
+
+fn connected(session: &FlutterSession) -> bool {
+    session
+        .connection_round_state
+        .lock()
+        .is_ok_and(|round| round.is_connected())
+}
+
+fn primary_display(session: &FlutterSession) -> bool {
+    session.lc.read().is_ok_and(|config| {
+        config.peer_info.as_ref().is_some_and(|peer| {
+            matches!(peer.displays.as_slice(), [display] if display.x == 0 && display.y == 0
+                && display.width > 0 && display.height > 0)
+        })
+    })
+}
+
+impl Active {
     fn is_same_connection(&self) -> bool {
         !self.connection.is_closed()
             && self
@@ -130,19 +164,15 @@ fn block_input(block: bool) -> Message {
 }
 
 fn open(window: SessionID) -> Result<Value, &'static str> {
-    if !crate::operator_auth::is_authorized() {
-        return Err(OPERATOR_UNAUTHORIZED);
-    }
-    let session = sessions::get_session_by_session_id(&window).ok_or(NOT_SHARED)?;
+    require_operator()?;
+    let session = sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
     if !session.is_default()
         || session.peer_platform() != crate::PLATFORM_WINDOWS
         || !session.is_screenshot_supported()
-        || !session
-            .connection_round_state
-            .lock()
-            .is_ok_and(|round| round.is_connected())
+        || !connected(&session)
+        || !primary_display(&session)
     {
-        return Err("Open a supported Windows desktop session first.");
+        return Err("Open a connected Windows desktop session with one primary display first.");
     }
     let connection = session
         .sender
@@ -152,19 +182,23 @@ fn open(window: SessionID) -> Result<Value, &'static str> {
         .filter(|sender| !sender.is_closed())
         .ok_or(TARGET_UNAVAILABLE)?;
     let mut state = active()?;
-    if state.is_some() {
-        return Err("End the existing Codex share before starting another.");
+    require_operator()?;
+    if let Some(share) = state.get(&window) {
+        return Ok(json!({ "grant": share.grant.to_string() }));
+    }
+    if state.values().any(|share| share.connection.same_channel(&connection)) {
+        return Err("This connection is already shared in another tab.");
     }
     let grant = Uuid::new_v4();
     thread::Builder::new()
         .name("operator-mcp-expiry".into())
         .spawn(move || {
-            while watch(grant) {
+            while watch(window, grant) {
                 thread::sleep(WATCH_TICK);
             }
         })
         .map_err(|_| "Could not start the sharing safety timer.")?;
-    *state = Some(Active {
+    state.insert(window, Active {
         grant,
         window,
         session,
@@ -176,19 +210,19 @@ fn open(window: SessionID) -> Result<Value, &'static str> {
     Ok(json!({ "grant": grant.to_string() }))
 }
 
-fn watch(grant: Uuid) -> bool {
+fn watch(window: SessionID, grant: Uuid) -> bool {
     let Ok(mut state) = active() else {
         return false;
     };
-    let Some(share) = state.as_mut().filter(|share| share.grant == grant) else {
+    let Some(share) = state.get_mut(&window).filter(|share| share.grant == grant) else {
         return false;
     };
     if !share.is_same_connection()
-        || !share.primary_display()
-        || !crate::operator_auth::is_authorized()
+        || !primary_display(&share.session)
+        || require_operator().is_err()
         || (share.lease.owns_input(Instant::now()) && !share.keyboard_allowed())
     {
-        if let Some(share) = state.take() {
+        if let Some(share) = state.remove(&window) {
             share.close();
         }
         return false;
@@ -198,7 +232,7 @@ fn watch(grant: Uuid) -> bool {
         if share.lease.end_if_expired(now) == Cleanup::UnblockAndClose {
             release_input(&share.connection);
         }
-        state.take();
+        state.remove(&window);
         return false;
     }
     true
@@ -206,21 +240,18 @@ fn watch(grant: Uuid) -> bool {
 
 pub(crate) fn revoke_window(window: &SessionID) {
     if let Ok(mut state) = active() {
-        if state.as_ref().is_some_and(|share| &share.window == window) {
-            if let Some(share) = state.take() {
-                share.close();
-            }
+        if let Some(share) = state.remove(window) {
+            share.close();
         }
     }
 }
 
 pub(crate) fn revoke_connection(connection: &UnboundedSender<Data>) {
     if let Ok(mut state) = active() {
-        if state
-            .as_ref()
-            .is_some_and(|share| share.connection.same_channel(connection))
-        {
-            if let Some(share) = state.take() {
+        let window = state.values().find(|share| share.connection.same_channel(connection))
+            .map(|share| share.window);
+        if let Some(window) = window {
+            if let Some(share) = state.remove(&window) {
                 share.close();
             }
         }
@@ -229,21 +260,21 @@ pub(crate) fn revoke_connection(connection: &UnboundedSender<Data>) {
 
 pub(crate) fn blocks_operator_input(connection: &UnboundedSender<Data>) -> bool {
     active().ok().is_some_and(|state| {
-        state.as_ref().is_some_and(|share| {
+        state.values().any(|share| {
             share.connection.same_channel(connection) && share.lease.owns_input(Instant::now())
         })
     })
 }
 
 pub(crate) fn permits_wire(connection: &UnboundedSender<Data>, command: &WireCommand) -> bool {
-    if !crate::operator_auth::is_authorized() {
+    if require_operator().is_err() {
         return false;
     }
     active().ok().is_some_and(|state| {
-        state.as_ref().is_some_and(|share| {
+        state.values().any(|share| {
             if share.grant != command.grant
                 || !share.connection.same_channel(connection)
-                || !share.primary_display()
+                || !primary_display(&share.session)
             {
                 return false;
             }
@@ -264,19 +295,26 @@ fn with_share<T>(
     grant: Uuid,
     f: impl FnOnce(&mut Active) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    if !crate::operator_auth::is_authorized() {
-        return Err(OPERATOR_UNAUTHORIZED);
-    }
+    require_operator()?;
+    sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
     let mut state = active()?;
+    f(live_share(&mut state, window, grant)?)
+}
+
+fn live_share(
+    state: &mut HashMap<SessionID, Active>,
+    window: SessionID,
+    grant: Uuid,
+) -> Result<&mut Active, &'static str> {
     let share = state
-        .as_mut()
-        .filter(|share| share.grant == grant && share.window == window)
+        .get_mut(&window)
+        .filter(|share| share.grant == grant)
         .filter(|share| share.lease.can_view(&window, Instant::now()))
         .ok_or(NOT_SHARED)?;
-    if !share.is_same_connection() || !share.primary_display() {
+    if !share.is_same_connection() || !primary_display(&share.session) {
         return Err(TARGET_UNAVAILABLE);
     }
-    f(share)
+    Ok(share)
 }
 
 fn capture(window: SessionID, grant: Uuid) -> Result<Value, &'static str> {
@@ -294,6 +332,7 @@ fn capture(window: SessionID, grant: Uuid) -> Result<Value, &'static str> {
     })?;
     use hbb_common::base64::{engine::general_purpose::STANDARD, Engine};
     Ok(json!({
+        "session_id": window.to_string(),
         "frame": frame_id.to_string(),
         "width": captured.width,
         "height": captured.height,
@@ -304,7 +343,6 @@ fn capture(window: SessionID, grant: Uuid) -> Result<Value, &'static str> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InputRequest {
-    grant: String,
     frame: String,
     input: Input,
 }
@@ -313,8 +351,7 @@ fn parse_id(raw: &str) -> Result<Uuid, &'static str> {
     Uuid::parse_str(raw).map_err(|_| "Invalid sharing identifier.")
 }
 
-fn send_input(window: SessionID, request: InputRequest) -> Result<Value, &'static str> {
-    let grant = parse_id(&request.grant)?;
+fn send_input(window: SessionID, grant: Uuid, request: InputRequest) -> Result<Value, &'static str> {
     let expected_frame = parse_id(&request.frame)?;
     with_share(window, grant, |share| {
         let now = Instant::now();
@@ -331,8 +368,92 @@ fn send_input(window: SessionID, request: InputRequest) -> Result<Value, &'stati
             .ok_or("Capture a new frame before sending input.")?;
         share.wire(WireKind::Input, request.input.messages(frame.width, frame.height)?)?;
         share.last_input = Some(now);
-        Ok(json!({ "queued": true }))
+        Ok(json!({ "session_id": window.to_string(), "queued": true }))
     })
+}
+
+fn get_grant(window: SessionID) -> Result<Uuid, &'static str> {
+    require_operator()?;
+    sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
+    let shares = active()?;
+    shares
+        .get(&window)
+        .filter(|share| share.lease.can_view(&window, Instant::now()))
+        .map(|share| share.grant)
+        .ok_or(NOT_SHARED)
+}
+
+fn describe(window: SessionID, session: &FlutterSession, share: Option<&Active>, current: SessionID) -> Value {
+    let now = Instant::now();
+    let is_connected = connected(session);
+    let share = share.filter(|share| {
+        is_connected && share.is_same_connection() && primary_display(session)
+            && share.lease.can_view(&window, now)
+    });
+    let controlling = share.is_some_and(|share| {
+        share.lease.can_control(&window, share.keyboard_allowed(), now)
+    });
+    let waiting = share.is_some_and(|share| share.lease.owns_input(now)) && !controlling;
+    let (name, state) = session.lc.read().map(|config| {
+        let name: String = config.peer_info.as_ref().map(|peer| {
+            peer.hostname.chars().filter(|ch| !ch.is_control()).take(120).collect()
+        }).unwrap_or_default();
+        let state = if is_connected { "connected" } else if config.peer_info.is_some() {
+            "disconnected_or_reconnecting"
+        } else { "connecting" };
+        (name, state)
+    }).unwrap_or_default();
+    json!({
+        "session_id": window.to_string(),
+        "computer_name": if name.trim().is_empty() { session.get_id() } else { name.trim().to_owned() },
+        "state": state,
+        "connected": is_connected,
+        "active": window == current,
+        "view": share.is_some(),
+        "input": controlling,
+        "awaiting_confirmation": waiting,
+        "actions": if controlling { &["desk_status", "desk_frame", "desk_input", "desk_release"][..] }
+            else if share.is_some() { &["desk_status", "desk_frame", "desk_release"][..] }
+            else { &["desk_status"][..] },
+    })
+}
+
+pub(super) fn list() -> Result<Value, &'static str> {
+    require_operator()?;
+    let all = sessions::get_sessions();
+    let current = crate::flutter::get_cur_session_id();
+    let shares = active()?;
+    let mut entries = vec![];
+    let mut selected = None;
+    for session in all.iter().filter(|session| session.is_default()) {
+        for id in sessions::operator_mcp_tab_ids(session) {
+            if id == current {
+                selected = Some(id.to_string());
+            }
+            entries.push(describe(id, session, shares.get(&id), current));
+        }
+    }
+    entries.sort_by(|first, second| {
+        first["computer_name"].as_str().cmp(&second["computer_name"].as_str())
+            .then_with(|| first["session_id"].as_str().cmp(&second["session_id"].as_str()))
+    });
+    Ok(json!({ "active_session_id": selected, "sessions": entries }))
+}
+
+fn status(window: SessionID, local_ui: bool) -> Result<Value, &'static str> {
+    require_operator()?;
+    let session = sessions::get_session_by_session_id(&window)
+        .filter(|session| session.is_default()).ok_or(SESSION_CLOSED)?;
+    let current = crate::flutter::get_cur_session_id();
+    let shares = active()?;
+    let share = shares.get(&window);
+    let mut result = describe(window, &session, share, current);
+    if local_ui && result["view"] == true {
+        if let Some(share) = share {
+            result["grant"] = json!(share.grant.to_string());
+        }
+    }
+    Ok(result)
 }
 
 pub(crate) fn call(window: SessionID, key: &str, param: &str) -> Option<String> {
@@ -342,18 +463,26 @@ pub(crate) fn call(window: SessionID, key: &str, param: &str) -> Option<String> 
     let run = || -> Result<Value, &'static str> {
         match key {
             "operator-mcp-open" => open(window),
-            "operator-mcp-arm" => with_share(window, parse_id(param)?, |share| {
+            "operator-mcp-arm" => {
+                require_operator()?;
+                sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
+                let mut shares = active()?;
+                let now = Instant::now();
+                if shares.values().any(|share| share.window != window && share.lease.owns_input(now)) {
+                    return Err("Return control in the other session first.");
+                }
+                let share = live_share(&mut shares, window, parse_id(param)?)?;
                 let keyboard_allowed = share.keyboard_allowed();
                 share
                     .lease
-                    .request_lock(&window, keyboard_allowed, Instant::now())
+                    .request_lock(&window, keyboard_allowed, now)
                     .map_err(|error| match error {
                         LeaseError::LockUnavailable => "The session does not allow keyboard input.",
                         _ => "The lock cannot be requested in the current sharing state.",
                     })?;
                 share.wire(WireKind::Lock, vec![block_input(true)])?;
                 Ok(json!({ "waiting_for_confirmation": true }))
-            }),
+            }
             "operator-mcp-confirm" => with_share(window, parse_id(param)?, |share| {
                 if !share.keyboard_allowed() {
                     return Err("The session no longer allows keyboard input.");
@@ -367,22 +496,34 @@ pub(crate) fn call(window: SessionID, key: &str, param: &str) -> Option<String> 
             "operator-mcp-close" => {
                 let id = parse_id(param)?;
                 let mut state = active()?;
-                if state.as_ref().is_some_and(|s| s.window == window && s.grant == id) {
-                    if let Some(share) = state.take() {
+                if state.get(&window).is_some_and(|s| s.grant == id) {
+                    if let Some(share) = state.remove(&window) {
                         share.close();
                     }
                 }
                 Ok(json!({ "closed": true }))
             }
-            "operator-mcp-status" => with_share(window, parse_id(param)?, |share| {
-                let controlling = share
-                    .lease
-                    .can_control(&window, share.keyboard_allowed(), Instant::now());
-                Ok(json!({ "shared": true, "controlling": controlling }))
-            }),
-            "operator-mcp-frame" => capture(window, parse_id(param)?),
+            "operator-mcp-revoke" => {
+                revoke_window(&window);
+                Ok(json!({ "closed": true }))
+            }
+            "operator-mcp-release" => {
+                let id = get_grant(window)?;
+                let mut state = active()?;
+                if state.get(&window).is_some_and(|s| s.grant == id) {
+                    if let Some(share) = state.remove(&window) {
+                        share.close();
+                        return Ok(json!({ "session_id": window.to_string(), "released": true }));
+                    }
+                }
+                Err(NOT_SHARED)
+            }
+            "operator-mcp-status" => status(window, false),
+            "operator-mcp-ui-status" => status(window, true),
+            "operator-mcp-frame" => capture(window, get_grant(window)?),
             "operator-mcp-input" => send_input(
                 window,
+                get_grant(window)?,
                 serde_json::from_str(param).map_err(|_| "Invalid input request.")?,
             ),
             _ => Err("Unknown Operator MCP action."),
