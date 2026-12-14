@@ -2362,6 +2362,8 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                     }
                     Some(misc::Union::SwitchDisplay(s)) => {
+                        #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+                        crate::operator_mcp::revoke_connection(&self.sender);
                         self.handler.handle_peer_switch_display(&s);
                         if let Some(thread) = self.video_threads.get_mut(&(s.display as usize)) {
                             thread.video_sender.send(MediaData::Reset).ok();
@@ -2396,6 +2398,10 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                     }
                     Some(misc::Union::Uac(uac)) => {
+                        #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+                        if uac {
+                            crate::operator_mcp::revoke_connection(&self.sender);
+                        }
                         let keyboard = self.handler.server_keyboard_enabled.read().unwrap().clone();
                         #[cfg(feature = "flutter")]
                         {
@@ -2598,6 +2604,8 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::PeerInfo(pi)) => {
+                    #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+                    crate::operator_mcp::revoke_connection(&self.sender);
                     self.handler.set_displays(&pi.displays);
                     self.handler.set_platform_additions(&pi.platform_additions);
                 }
@@ -2719,6 +2727,8 @@ impl<T: InvokeUiSession> Remote<T> {
                 self.update_block_input_state(false);
             }
             back_notification::BlockInputState::BlkOffSucceeded => {
+                #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+                crate::operator_mcp::revoke_connection(&self.sender);
                 self.update_block_input_state(false);
             }
             back_notification::BlockInputState::BlkOffFailed => {

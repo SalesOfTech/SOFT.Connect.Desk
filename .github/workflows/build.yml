@@ -31,6 +31,10 @@ on:
         options:
           - all
           - portable
+      operator_test_version:
+        description: Optional version for an unpublished Windows x64 Operator pilot
+        required: false
+        type: string
   push:
     tags:
       - "v*"
@@ -99,7 +103,7 @@ jobs:
 
       - name: Test support service status
         working-directory: flutter
-        run: flutter test --no-pub test/service_status_card_test.dart
+        run: flutter test --no-pub test/service_status_card_test.dart test/operator_mcp_server_test.dart
 
       - name: Upload bridge
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -259,6 +263,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
+
+      - name: Set Operator pilot version
+        if: github.event_name == 'workflow_dispatch' && inputs.operator_test_version != ''
+        shell: pwsh
+        env:
+          OPERATOR_PILOT_VERSION: ${{ inputs.operator_test_version }}
+          OPERATOR_PILOT_PLATFORM: ${{ inputs.platform }}
+        run: |
+          if ($env:BUILD_ROLE -ne 'operator' -or $env:OPERATOR_PILOT_PLATFORM -ne 'windows-x64' -or
+              $env:OPERATOR_PILOT_VERSION -cnotmatch '^\d+\.\d+\.\d+-soft\.\d+-preview\.\d+$') {
+            throw 'The preview version override is only available for the Windows x64 Operator pilot.'
+          }
+          "SOFT_CONNECT_BUILD_VERSION=$env:OPERATOR_PILOT_VERSION" >> $env:GITHUB_ENV
 
       - name: Build Windows clients
         shell: pwsh

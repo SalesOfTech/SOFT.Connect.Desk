@@ -8,6 +8,8 @@ import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/desktop/widgets/operator_mcp_stub.dart'
+    if (dart.library.io) 'package:flutter_hbb/desktop/widgets/operator_mcp_dialog.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -690,6 +692,15 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
           blockInput.value = !blockInput.value;
         },
         actionId: kShortcutActionToggleBlockInput));
+  }
+  if (isWindows &&
+      isDefaultConn &&
+      pi.platform == kPeerPlatformWindows &&
+      bind.mainGetCommonSync(key: 'soft-connect-role') == 'operator') {
+    v.add(TTextMenu(
+      child: const Text('Codex (MCP)'),
+      onPressed: () => showOperatorMcp(ffi.dialogManager, sessionId),
+    ));
   }
   // switchSides
   if (isDefaultConn &&

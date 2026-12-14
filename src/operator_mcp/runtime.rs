@@ -33,6 +33,7 @@ pub(crate) enum WireKind {
     Input,
 }
 
+#[derive(Clone)]
 pub(crate) struct WireCommand {
     pub grant: Uuid,
     pub kind: WireKind,
