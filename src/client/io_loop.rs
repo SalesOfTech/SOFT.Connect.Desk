@@ -464,6 +464,8 @@ impl<T: InvokeUiSession> Remote<T> {
     }
 
     fn handle_disconnected(&self, round: u32) {
+        #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+        crate::operator_mcp::revoke_connection(&self.sender);
         // set_disconnected_ok is used to check if new connection round is started.
         let _set_disconnected_ok = self
             .handler
@@ -797,7 +799,33 @@ impl<T: InvokeUiSession> Remote<T> {
                     allow_err!(peer.send(&msg).await);
                 }
             }
+            #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+            Data::OperatorMcp(command) => {
+                if self.is_connected
+                    && peer.is_secured()
+                    && crate::operator_mcp::permits_wire(&self.sender, &command)
+                {
+                    for message in command.messages {
+                        if peer.send(&message).await.is_err() {
+                            crate::operator_mcp::revoke_connection(&self.sender);
+                            return false;
+                        }
+                    }
+                } else if !self.is_connected || !peer.is_secured() {
+                    crate::operator_mcp::revoke_connection(&self.sender);
+                }
+            }
             Data::Message(msg) => {
+                #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+                if matches!(
+                    msg.union.as_ref(),
+                    Some(message::Union::MouseEvent(_))
+                        | Some(message::Union::KeyEvent(_))
+                        | Some(message::Union::PointerDeviceEvent(_))
+                ) && crate::operator_mcp::blocks_operator_input(&self.sender)
+                {
+                    return true;
+                }
                 let msg = self.trusted_device.outgoing(msg);
                 // The Flutter clipboard broadcast is process-wide, so a clipboard can reach this
                 // round's queue before the round has logged in; it is dropped here, on the round
@@ -2321,6 +2349,10 @@ impl<T: InvokeUiSession> Remote<T> {
                                 self.handler.set_permission("recording", p.enabled);
                             }
                             Ok(Permission::BlockInput) => {
+                                #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+                                if !p.enabled {
+                                    crate::operator_mcp::revoke_connection(&self.sender);
+                                }
                                 self.handler.set_permission("block_input", p.enabled);
                             }
                             Ok(Permission::PrivacyMode) => {
@@ -2570,6 +2602,15 @@ impl<T: InvokeUiSession> Remote<T> {
                     self.handler.set_platform_additions(&pi.platform_additions);
                 }
                 Some(message::Union::ScreenshotResponse(response)) => {
+                    #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+                    if crate::operator_mcp::accept_frame_response(
+                        &self.sender,
+                        &response.sid,
+                        &response.msg,
+                        &response.data,
+                    ) {
+                        return true;
+                    }
                     crate::client::screenshot::set_screenshot(response.data);
                     self.handler
                         .handle_screenshot_resp(response.sid, response.msg);
@@ -2663,6 +2704,8 @@ impl<T: InvokeUiSession> Remote<T> {
                 self.update_block_input_state(true);
             }
             back_notification::BlockInputState::BlkOnFailed => {
+                #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+                crate::operator_mcp::revoke_connection(&self.sender);
                 self.handler.msgbox(
                     "custom-error",
                     "Block user input",

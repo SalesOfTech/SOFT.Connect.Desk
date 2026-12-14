@@ -5043,6 +5043,8 @@ pub enum Data {
     RejectInsecureConnection,
     Login((String, String, String, bool)),
     Message(Message),
+    #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+    OperatorMcp(crate::operator_mcp::WireCommand),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     InitialClipboard(usize, Option<Message>),
     SendFiles((i32, JobType, String, String, i32, bool, bool)),

@@ -1,0 +1,124 @@
+use crate::common::input::{
+    MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_TYPE_DOWN, MOUSE_TYPE_MOVE, MOUSE_TYPE_UP,
+    MOUSE_TYPE_WHEEL,
+};
+use base::message_proto::{ControlKey, KeyEvent, KeyboardMode, Message, MouseEvent};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Input {
+    Click { x: i32, y: i32, button: Button },
+    Scroll { x: i32, y: i32, ticks: i32 },
+    Key { key: Key },
+    Text { text: String },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Button {
+    Left,
+    Right,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Key {
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    Delete,
+    Space,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Input {
+    pub(super) fn messages(self, width: u32, height: u32) -> Result<Vec<Message>, &'static str> {
+        let validate_position = |x: i32, y: i32| {
+            if x < 0 || y < 0 || x as u32 >= width || y as u32 >= height {
+                Err("The point is outside the last shared frame.")
+            } else {
+                Ok(())
+            }
+        };
+        Ok(match self {
+            Self::Click { x, y, button } => {
+                validate_position(x, y)?;
+                let button = match button {
+                    Button::Left => MOUSE_BUTTON_LEFT,
+                    Button::Right => MOUSE_BUTTON_RIGHT,
+                } << 3;
+                vec![
+                    mouse(MOUSE_TYPE_MOVE, x, y),
+                    mouse(MOUSE_TYPE_DOWN | button, x, y),
+                    mouse(MOUSE_TYPE_UP | button, x, y),
+                ]
+            }
+            Self::Scroll { x, y, ticks } => {
+                validate_position(x, y)?;
+                if ticks == 0 || !(-5..=5).contains(&ticks) {
+                    return Err("Scroll ticks must be between -5 and 5, excluding zero.");
+                }
+                vec![
+                    mouse(MOUSE_TYPE_MOVE, x, y),
+                    mouse(MOUSE_TYPE_WHEEL, 0, ticks),
+                ]
+            }
+            Self::Key { key } => {
+                let mut event = KeyEvent::new();
+                event.press = true;
+                event.mode = KeyboardMode::Legacy.into();
+                event.set_control_key(match key {
+                    Key::Enter => ControlKey::Return,
+                    Key::Escape => ControlKey::Escape,
+                    Key::Tab => ControlKey::Tab,
+                    Key::Backspace => ControlKey::Backspace,
+                    Key::Delete => ControlKey::Delete,
+                    Key::Space => ControlKey::Space,
+                    Key::Home => ControlKey::Home,
+                    Key::End => ControlKey::End,
+                    Key::PageUp => ControlKey::PageUp,
+                    Key::PageDown => ControlKey::PageDown,
+                    Key::Up => ControlKey::UpArrow,
+                    Key::Down => ControlKey::DownArrow,
+                    Key::Left => ControlKey::LeftArrow,
+                    Key::Right => ControlKey::RightArrow,
+                });
+                vec![keyboard(event)]
+            }
+            Self::Text { text } => {
+                if text.is_empty() || text.len() > 2048 || text.chars().any(char::is_control) {
+                    return Err("Send 1–2048 UTF-8 bytes of text without control characters.");
+                }
+                let mut event = KeyEvent::new();
+                event.set_seq(text);
+                vec![keyboard(event)]
+            }
+        })
+    }
+}
+
+fn keyboard(event: KeyEvent) -> Message {
+    let mut message = Message::new();
+    message.set_key_event(event);
+    message
+}
+
+fn mouse(mask: i32, x: i32, y: i32) -> Message {
+    let mut message = Message::new();
+    message.set_mouse_event(MouseEvent {
+        mask,
+        x,
+        y,
+        ..Default::default()
+    });
+    message
+}

@@ -97,6 +97,14 @@ impl<SessionId: Eq> Lease<SessionId> {
             && matches!(self.phase, Phase::Controlling { .. })
     }
 
+    pub(super) fn owns_input(&self, now: Instant) -> bool {
+        self.active_at(now)
+            && matches!(
+                self.phase,
+                Phase::WaitingForLocalConfirmation { .. } | Phase::Controlling { .. }
+            )
+    }
+
     pub(super) fn end_if_expired(&mut self, now: Instant) -> Cleanup {
         if self.active_at(now) {
             Cleanup::None

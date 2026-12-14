@@ -304,6 +304,8 @@ pub fn will_session_close_close_session(session_id: SessionID) -> SyncReturn<boo
 }
 
 pub fn session_close(session_id: SessionID) {
+    #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+    crate::operator_mcp::revoke_window(&session_id);
     if let Some(session) = sessions::remove_session_by_session_id(&session_id) {
         crate::keyboard::shortcuts::clear_session_state(&session_id);
         // `release_remote_keys` is not required for mobile platforms in common cases.
@@ -3108,6 +3110,10 @@ pub fn session_get_common(
     key: String,
     #[allow(unused_variables)] param: String,
 ) -> Option<String> {
+    #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
+    if let Some(result) = crate::operator_mcp::call(session_id, &key, &param) {
+        return Some(result);
+    }
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
         let v = if key == "is_screenshot_supported" {
             s.is_screenshot_supported().to_string()
