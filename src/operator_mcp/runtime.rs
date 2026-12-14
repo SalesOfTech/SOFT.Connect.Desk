@@ -183,6 +183,7 @@ fn open(window: SessionID) -> Result<Value, &'static str> {
         .ok_or(TARGET_UNAVAILABLE)?;
     let mut state = active()?;
     require_operator()?;
+    sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
     if let Some(share) = state.get(&window) {
         return Ok(json!({ "grant": share.grant.to_string() }));
     }
@@ -274,6 +275,7 @@ pub(crate) fn permits_wire(connection: &UnboundedSender<Data>, command: &WireCom
         state.values().any(|share| {
             if share.grant != command.grant
                 || !share.connection.same_channel(connection)
+                || sessions::get_session_by_session_id(&share.window).is_none()
                 || !primary_display(&share.session)
             {
                 return false;
@@ -296,7 +298,6 @@ fn with_share<T>(
     f: impl FnOnce(&mut Active) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
     require_operator()?;
-    sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
     let mut state = active()?;
     f(live_share(&mut state, window, grant)?)
 }
@@ -306,6 +307,7 @@ fn live_share(
     window: SessionID,
     grant: Uuid,
 ) -> Result<&mut Active, &'static str> {
+    sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
     let share = state
         .get_mut(&window)
         .filter(|share| share.grant == grant)
@@ -319,16 +321,17 @@ fn live_share(
 
 fn capture(window: SessionID, grant: Uuid) -> Result<Value, &'static str> {
     let connection = with_share(window, grant, |share| Ok(share.connection.clone()))?;
-    let captured = frame::capture(&connection, grant, 0)?;
+    let capture = frame::capture(&connection, grant, 0);
     let frame_id = Uuid::new_v4();
-    with_share(window, grant, |share| {
+    let captured = with_share(window, grant, |share| {
+        let captured = capture?;
         share.last_frame = Some(RecentFrame {
             id: frame_id,
             width: captured.width,
             height: captured.height,
             captured: Instant::now(),
         });
-        Ok(())
+        Ok(captured)
     })?;
     use hbb_common::base64::{engine::general_purpose::STANDARD, Engine};
     Ok(json!({
@@ -465,7 +468,6 @@ pub(crate) fn call(window: SessionID, key: &str, param: &str) -> Option<String> 
             "operator-mcp-open" => open(window),
             "operator-mcp-arm" => {
                 require_operator()?;
-                sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
                 let mut shares = active()?;
                 let now = Instant::now();
                 if shares.values().any(|share| share.window != window && share.lease.owns_input(now)) {

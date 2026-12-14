@@ -304,9 +304,10 @@ pub fn will_session_close_close_session(session_id: SessionID) -> SyncReturn<boo
 }
 
 pub fn session_close(session_id: SessionID) {
+    let session = sessions::remove_session_by_session_id(&session_id);
     #[cfg(all(windows, feature = "flutter", feature = "soft-connect-operator"))]
     crate::operator_mcp::revoke_window(&session_id);
-    if let Some(session) = sessions::remove_session_by_session_id(&session_id) {
+    if let Some(session) = session {
         crate::keyboard::shortcuts::clear_session_state(&session_id);
         // `release_remote_keys` is not required for mobile platforms in common cases.
         // But we still call it to make the code more stable.

@@ -158,6 +158,9 @@ void main() {
     expect((await call('desk_frame', _first))['result']['isError'], true);
     expect(payload(await call('desk_frame', _second)), {'session_id': _second});
     open.remove(_first);
+    final closed = await call('desk_frame', _first);
+    expect(closed['result']['isError'], isTrue);
+    expect(closed['result']['content'][0]['text'], 'This session is closed.');
     expect(payload(await call('desk_sessions')), {
       'active_session_id': _second,
       'sessions': [{'session_id': _second, 'view': true}],
