@@ -56,6 +56,11 @@ def system2(cmd):
 
 
 def get_version():
+    if not windows and not osx and os.environ.get("SOFT_CONNECT_LINUX_PILOT") == "1":
+        version = os.environ.get("SOFT_CONNECT_BUILD_VERSION", "")
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-soft\.[0-9]+-preview\.[0-9]+", version):
+            raise ValueError("Invalid Linux Operator pilot version")
+        return version
     with open("Cargo.toml", encoding="utf-8") as fh:
         for line in fh:
             if line.startswith("version"):

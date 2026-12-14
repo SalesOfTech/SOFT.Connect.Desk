@@ -12,7 +12,10 @@ use std::{net::Ipv4Addr, sync::Mutex};
 const SERVICE: &str = "tech.salesof.soft-connect-desk.mcp";
 const KEY: &str = "operator-mcp-bearer";
 const TLS: &str = "operator-mcp-tls";
+#[cfg(windows)]
 const STORE_ERROR: &str = "Windows Credential Manager could not access the MCP credentials.";
+#[cfg(target_os = "linux")]
+const STORE_ERROR: &str = "Linux Secret Service is unavailable or locked in this desktop session.";
 const CERT_ERROR: &str = "Could not generate the MCP HTTPS certificate.";
 static CREDENTIALS: Mutex<()> = Mutex::new(());
 

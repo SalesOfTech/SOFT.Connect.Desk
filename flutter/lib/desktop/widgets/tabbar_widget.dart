@@ -377,7 +377,7 @@ class _DesktopTabState extends State<DesktopTab>
   @override
   void onWindowFocus() {
     stateGlobal.isFocused.value = true;
-    if (tabType == DesktopTabType.remoteScreen && isWindows &&
+    if (tabType == DesktopTabType.remoteScreen && (isWindows || isLinux) &&
         bind.mainGetCommonSync(key: 'soft-connect-role') == 'operator') {
       final tabs = state.value;
       if (tabs.selected >= 0 && tabs.selected < tabs.tabs.length) {

@@ -44,6 +44,14 @@ case "$(uname -m)" in
     ;;
 esac
 
+if [[ "${SOFT_CONNECT_LINUX_PILOT:-}" == 1 ]]; then
+  if [[ "${role}" != operator || "${artifact_arch}" != x64 ||
+    ! "${SOFT_CONNECT_BUILD_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-soft\.[0-9]+-preview\.[0-9]+$ ]]; then
+    echo "Invalid Linux x64 Operator pilot configuration" >&2
+    exit 2
+  fi
+fi
+
 mkdir -p \
   "${build_root}/vcpkg-installed" \
   "${build_root}/vcpkg-buildtrees" \
@@ -113,6 +121,16 @@ fi
 deb_output="${output_root}/SOFT.Connect.Desk-${role_name}-linux-${artifact_arch}.deb"
 cp "${deb_source}" "${deb_output}"
 
+bundle_output="${output_root}/SOFT.Connect.Desk-${role_name}-linux-${artifact_arch}-bundle.tar.gz"
+if [[ "${SOFT_CONNECT_LINUX_PILOT:-}" == 1 ]]; then
+  tar -C "${source_root}/flutter/build/linux/${flutter_arch}/release" -czf "${bundle_output}" bundle
+  (
+    cd "${output_root}"
+    sha256sum "$(basename "${deb_output}")" "$(basename "${bundle_output}")" > "SHA256SUMS-${role_name}.txt"
+  )
+  exit 0
+fi
+
 cp "${deb_output}" "${source_root}/appimage/soft-connect-desk.deb"
 (
   cd "${source_root}/appimage"
@@ -149,7 +167,6 @@ fi
 suse_output="${output_root}/SOFT.Connect.Desk-${role_name}-linux-${artifact_arch}-suse.rpm"
 cp "${suse_source}" "${suse_output}"
 
-bundle_output="${output_root}/SOFT.Connect.Desk-${role_name}-linux-${artifact_arch}-bundle.tar.gz"
 tar -C "${source_root}/flutter/build/linux/${flutter_arch}/release" -czf "${bundle_output}" bundle
 
 (

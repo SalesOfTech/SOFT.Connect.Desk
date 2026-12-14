@@ -206,6 +206,8 @@ class _OperatorMcpSettingsState extends State<OperatorMcpSettingsPanel> {
         _t(text, 'Срок действия сертификата истёк. Перевыпустите его и обновите доверие в Codex.'),
     'Windows Credential Manager could not access the MCP credentials.' =>
         _t(text, 'Диспетчер учётных данных Windows не смог прочитать или сохранить ключи MCP.'),
+    'Linux Secret Service is unavailable or locked in this desktop session.' =>
+        _t(text, 'Разблокируйте Secret Service в той же графической сессии, где запущен Operator.'),
     'Sign in to Operator first.' => _t(text, 'Чтобы увидеть сеансы, войдите в Operator.'),
     _ => text,
   };
@@ -355,7 +357,8 @@ class _OperatorMcpSettingsState extends State<OperatorMcpSettingsPanel> {
     final state = row['connected'] == true
         ? _t('Connected', 'Подключён')
         : _t('Not connected', 'Не подключён');
-    final access = row['input'] == true ? _t('Codex controls input', 'Codex управляет вводом')
+    final access = row['exclusive_input'] == true ? _t('Exclusive control', 'Эксклюзивное управление')
+        : row['input'] == true ? _t('Shared input', 'Совместный ввод')
         : row['awaiting_confirmation'] == true ? _t('Awaiting confirmation', 'Ждёт подтверждения')
         : shared ? _t('Viewing only', 'Только просмотр')
         : _t('No access', 'Нет доступа');

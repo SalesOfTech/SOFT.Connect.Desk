@@ -693,7 +693,7 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
         },
         actionId: kShortcutActionToggleBlockInput));
   }
-  if (isWindows &&
+  if ((isWindows || isLinux) &&
       isDefaultConn &&
       pi.platform == kPeerPlatformWindows &&
       bind.mainGetCommonSync(key: 'soft-connect-role') == 'operator') {

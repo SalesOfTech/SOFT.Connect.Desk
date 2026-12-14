@@ -37,6 +37,7 @@ class _ShareDialogState extends State<_ShareDialog> {
   String _t(String en, String ru) => localeName.toLowerCase().startsWith('ru') ? ru : en;
   bool get _view => _status['view'] == true;
   bool get _control => _status['input'] == true;
+  bool get _exclusive => _status['exclusive_input'] == true;
   bool get _waiting => _status['awaiting_confirmation'] == true;
 
   @override
@@ -77,6 +78,8 @@ class _ShareDialogState extends State<_ShareDialog> {
       if (!mounted) {
         if (action == 'arm' && result['error'] == null) {
           await operatorMcpSession(widget.session, 'close', grant);
+        } else if (result['grant'] case final String openedGrant) {
+          await operatorMcpSession(widget.session, 'close', openedGrant);
         }
         return;
       }
@@ -108,17 +111,20 @@ class _ShareDialogState extends State<_ShareDialog> {
     final blocked = _status['error'] as String?;
     final description = !_loaded
         ? _t('Checking session permissions…', 'Проверяем разрешения сеанса…')
-        : _control
+        : _exclusive
             ? _t('Codex controls only this session. Input returns after two minutes or when you end access.',
                 'Codex управляет только этим сеансом. Ввод вернётся через две минуты или когда вы завершите доступ.')
+            : _control
+                ? _t('Codex can use the mouse and keyboard for two minutes. The remote user keeps control.',
+                    'Codex может управлять мышью и клавиатурой две минуты. Ввод клиента не блокируется.')
             : _waiting
                 ? _t('Ask the remote user to check their mouse and keyboard. Confirm only if physical input is blocked.',
                     'Попросите удалённого пользователя проверить мышь и клавиатуру. Подтвердите только если физический ввод заблокирован.')
                 : _view
                     ? _t('Codex can view this session. Input is off until you confirm it here.',
                         'Codex может просматривать этот сеанс. Ввод выключен до подтверждения в этом окне.')
-                    : _t('Allow viewing only with the remote user’s consent. This does not grant input.',
-                        'Разрешайте просмотр только с согласия удалённого пользователя. Ввод останется выключенным.');
+                    : _t('With the remote user’s consent, allow viewing and input for this session. Their input stays available.',
+                        'С согласия удалённого пользователя разрешите просмотр и ввод в этом сеансе. Управление у клиента сохранится.');
     return SizedBox(
       width: 440,
       child: SingleChildScrollView(
@@ -127,6 +133,8 @@ class _ShareDialogState extends State<_ShareDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text('Codex (MCP)', style: Theme.of(context).textTheme.titleLarge),
+            if (_status['computer_name'] case final String computer)
+              Text(computer, maxLines: 2, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 12),
             Text(blocked == 'Enable the Codex (MCP) server in Operator settings first.'
                 ? _t(blocked!, 'Сначала включите сервер: Настройки → Общие → Codex (MCP).')
@@ -140,13 +148,18 @@ class _ShareDialogState extends State<_ShareDialog> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (_loaded && blocked == null && !_view)
+                if (_loaded && blocked == null && _status['connected'] == true && !_waiting && !_control)
                   ElevatedButton(
+                    onPressed: _busy ? null : () => _change('assist'),
+                    child: Text(_t('Allow mouse and keyboard', 'Разрешить мышь и клавиатуру')),
+                  ),
+                if (_loaded && blocked == null && !_view)
+                  TextButton(
                     onPressed: _busy ? null : () => _change('open'),
-                    child: Text(_t('Allow viewing', 'Разрешить просмотр')),
+                    child: Text(_t('Viewing only', 'Только просмотр')),
                   ),
                 if (_view && !_waiting && !_control)
-                  ElevatedButton(
+                  TextButton(
                     onPressed: _busy ? null : () => _change('arm'),
                     child: Text(_t('Request input lock', 'Запросить блокировку ввода')),
                   ),
@@ -158,8 +171,9 @@ class _ShareDialogState extends State<_ShareDialog> {
                 if (_view)
                   OutlinedButton(
                     onPressed: _busy ? null : () => _change('close'),
-                    child: Text(_waiting || _control
+                    child: Text(_waiting || _exclusive
                         ? _t('Return control', 'Вернуть управление')
+                        : _control ? _t('Stop Codex', 'Остановить Codex')
                         : _t('Revoke access', 'Отозвать доступ')),
                   ),
                 TextButton(onPressed: _busy ? null : widget.close, child: Text(translate('Close'))),

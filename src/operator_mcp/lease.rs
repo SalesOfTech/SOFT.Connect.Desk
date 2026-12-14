@@ -7,6 +7,7 @@ const CONTROL_LIMIT: Duration = Duration::from_secs(2 * 60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Viewing,
+    Assisting { until: Instant },
     WaitingForLocalConfirmation { until: Instant },
     Controlling { until: Instant },
     Closed,
@@ -67,6 +68,25 @@ impl<SessionId: Eq> Lease<SessionId> {
         Ok(())
     }
 
+    pub(super) fn allow_assisted_input(
+        &mut self,
+        session: &SessionId,
+        keyboard_allowed: bool,
+        now: Instant,
+    ) -> Result<(), LeaseError> {
+        if !self.can_view(session, now) {
+            return Err(LeaseError::SessionNotShared);
+        }
+        if !keyboard_allowed {
+            return Err(LeaseError::LockUnavailable);
+        }
+        if self.phase != Phase::Viewing {
+            return Err(LeaseError::InvalidPhase);
+        }
+        self.phase = Phase::Assisting { until: now + CONTROL_LIMIT };
+        Ok(())
+    }
+
     // Only the Operator UI may call this, after the operator verifies the
     // physical input block on the test peer. It must not be a tool operation.
     pub(super) fn confirm_from_operator_ui(
@@ -89,12 +109,12 @@ impl<SessionId: Eq> Lease<SessionId> {
     pub(super) fn can_control(
         &self,
         session: &SessionId,
-        block_input_allowed: bool,
+        keyboard_allowed: bool,
         now: Instant,
     ) -> bool {
-        block_input_allowed
+        keyboard_allowed
             && self.can_view(session, now)
-            && matches!(self.phase, Phase::Controlling { .. })
+            && matches!(self.phase, Phase::Assisting { .. } | Phase::Controlling { .. })
     }
 
     pub(super) fn owns_input(&self, now: Instant) -> bool {
@@ -119,7 +139,7 @@ impl<SessionId: Eq> Lease<SessionId> {
             Phase::WaitingForLocalConfirmation { .. } | Phase::Controlling { .. } => {
                 Cleanup::UnblockAndClose
             }
-            Phase::Viewing | Phase::Closed => Cleanup::None,
+            Phase::Viewing | Phase::Assisting { .. } | Phase::Closed => Cleanup::None,
         }
     }
 
@@ -127,7 +147,9 @@ impl<SessionId: Eq> Lease<SessionId> {
         now < self.view_until
             && match self.phase {
                 Phase::Viewing => true,
-                Phase::WaitingForLocalConfirmation { until } | Phase::Controlling { until } => {
+                Phase::Assisting { until }
+                | Phase::WaitingForLocalConfirmation { until }
+                | Phase::Controlling { until } => {
                     now < until
                 }
                 Phase::Closed => false,
@@ -196,5 +218,22 @@ mod tests {
         assert_eq!(first.end(), Cleanup::UnblockAndClose);
         assert!(!first.can_view(&1, now));
         assert!(second.can_view(&2, now));
+    }
+
+    #[test]
+    fn assistance_requires_local_permission_and_never_owns_physical_input() {
+        let now = Instant::now();
+        let mut lease = Lease::new(1, now);
+        assert_eq!(lease.allow_assisted_input(&2, true, now), Err(LeaseError::SessionNotShared));
+        assert_eq!(lease.allow_assisted_input(&1, false, now), Err(LeaseError::LockUnavailable));
+        assert!(!lease.can_control(&1, true, now));
+        assert_eq!(lease.allow_assisted_input(&1, true, now), Ok(()));
+        assert!(lease.can_control(&1, true, now));
+        assert!(!lease.owns_input(now));
+        assert!(!lease.can_control(&2, true, now));
+        assert_eq!(lease.request_lock(&1, true, now), Err(LeaseError::InvalidPhase));
+        let expired = now + CONTROL_LIMIT;
+        assert!(!lease.can_control(&1, true, expired));
+        assert_eq!(lease.end_if_expired(expired), Cleanup::None);
     }
 }

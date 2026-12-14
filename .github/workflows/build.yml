@@ -21,6 +21,7 @@ on:
           - all
           - windows
           - windows-x64
+          - operator-x64
           - linux
           - macos
       package:
@@ -32,7 +33,7 @@ on:
           - all
           - portable
       operator_test_version:
-        description: Optional version for an unpublished Windows x64 Operator pilot
+        description: Optional version for an unpublished x64 Operator pilot
         required: false
         type: string
   push:
@@ -179,7 +180,7 @@ jobs:
   windows:
     name: Windows x64
     needs: bridge
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows' || inputs.platform == 'windows-x64'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows' || inputs.platform == 'windows-x64' || (inputs.platform == 'operator-x64' && inputs.role == 'operator')
     runs-on: windows-2022
     steps:
       - name: Checkout source
@@ -278,7 +279,7 @@ jobs:
           OPERATOR_PILOT_VERSION: ${{ inputs.operator_test_version }}
           OPERATOR_PILOT_PLATFORM: ${{ inputs.platform }}
         run: |
-          if ($env:BUILD_ROLE -ne 'operator' -or $env:OPERATOR_PILOT_PLATFORM -ne 'windows-x64' -or
+          if ($env:BUILD_ROLE -ne 'operator' -or $env:OPERATOR_PILOT_PLATFORM -notin @('windows-x64', 'operator-x64') -or
               $env:OPERATOR_PILOT_VERSION -cnotmatch '^\d+\.\d+\.\d+-soft\.\d+-preview\.\d+$') {
             throw 'The preview version override is only available for the Windows x64 Operator pilot.'
           }
@@ -441,7 +442,7 @@ jobs:
   linux:
     name: Linux x64
     needs: bridge
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux' || (inputs.platform == 'operator-x64' && inputs.role == 'operator')
     runs-on: ubuntu-22.04
     steps:
       - name: Free runner disk space
@@ -476,7 +477,18 @@ jobs:
 
       - name: Build Linux clients
         shell: bash
+        env:
+          OPERATOR_PILOT_VERSION: ${{ inputs.operator_test_version }}
+          OPERATOR_PILOT_PLATFORM: ${{ inputs.platform }}
         run: |
+          pilot=()
+          if [[ "${OPERATOR_PILOT_PLATFORM}" == operator-x64 ]]; then
+            if [[ "${BUILD_ROLE}" != operator || ! "${OPERATOR_PILOT_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-soft\.[0-9]+-preview\.[0-9]+$ ]]; then
+              echo "The x64 Operator pilot requires a valid preview version." >&2
+              exit 2
+            fi
+            pilot=(--env "SOFT_CONNECT_BUILD_VERSION=${OPERATOR_PILOT_VERSION}" --env "SOFT_CONNECT_LINUX_PILOT=1")
+          fi
           docker build \
             --tag soft-connect-desk-linux-builder:${GITHUB_SHA} \
             .github/docker/linux
@@ -490,11 +502,24 @@ jobs:
           for role in "${roles[@]}"; do
             docker run --rm \
               --env "ROLE=${role}" \
+              "${pilot[@]}" \
               --mount "type=bind,source=${GITHUB_WORKSPACE},target=/workspace" \
               --mount "type=bind,source=${RUNNER_TEMP}/soft-connect-linux-build,target=/build" \
               --mount "type=bind,source=${GITHUB_WORKSPACE}/dist/linux,target=/out" \
               "soft-connect-desk-linux-builder:${GITHUB_SHA}"
           done
+
+      - name: Verify Linux x64 Operator pilot packages
+        if: github.event_name == 'workflow_dispatch' && inputs.platform == 'operator-x64'
+        working-directory: dist/linux
+        env:
+          OPERATOR_PILOT_VERSION: ${{ inputs.operator_test_version }}
+        run: |
+          package=SOFT.Connect.Desk-Operator-linux-x64.deb
+          test "$(dpkg-deb --field "${package}" Version)" = "${OPERATOR_PILOT_VERSION}"
+          test "$(dpkg-deb --field "${package}" Architecture)" = amd64
+          tar -tzf SOFT.Connect.Desk-Operator-linux-x64-bundle.tar.gz | awk '/^bundle\/soft-connect-desk$/ { found=1 } END { exit !found }'
+          sha256sum --check SHA256SUMS-Operator.txt
 
       - name: Save Linux build cache
         if: always()

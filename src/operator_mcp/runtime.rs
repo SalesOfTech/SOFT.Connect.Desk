@@ -130,6 +130,19 @@ impl Active {
             && !self.session.get_toggle_option("view-only".to_owned())
     }
 
+    fn has_input_authority(&self, now: Instant) -> bool {
+        self.lease.owns_input(now) || self.lease.can_control(&self.window, true, now)
+    }
+
+    fn allow_assistance(&mut self, now: Instant) -> Result<(), &'static str> {
+        let keyboard_allowed = self.keyboard_allowed();
+        self.lease.allow_assisted_input(&self.window, keyboard_allowed, now)
+            .map_err(|error| match error {
+                LeaseError::LockUnavailable => "The session does not allow keyboard and mouse input.",
+                _ => "Input cannot be approved in the current sharing state.",
+            })
+    }
+
     fn wire(&self, kind: WireKind, messages: Vec<Message>) -> Result<(), &'static str> {
         self.connection
             .send(Data::OperatorMcp(WireCommand {
@@ -163,7 +176,7 @@ fn block_input(block: bool) -> Message {
     message
 }
 
-fn open(window: SessionID) -> Result<Value, &'static str> {
+fn open(window: SessionID, assist: bool) -> Result<Value, &'static str> {
     require_operator()?;
     let session = sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
     if !session.is_default()
@@ -184,13 +197,32 @@ fn open(window: SessionID) -> Result<Value, &'static str> {
     let mut state = active()?;
     require_operator()?;
     sessions::get_session_by_session_id(&window).ok_or(SESSION_CLOSED)?;
-    if let Some(share) = state.get(&window) {
+    let now = Instant::now();
+    if assist && state.values().any(|share| share.window != window && share.has_input_authority(now)) {
+        return Err("Return control in the other session first.");
+    }
+    if let Some(share) = state.get_mut(&window) {
+        if assist {
+            share.allow_assistance(now)?;
+        }
         return Ok(json!({ "grant": share.grant.to_string() }));
     }
     if state.values().any(|share| share.connection.same_channel(&connection)) {
         return Err("This connection is already shared in another tab.");
     }
     let grant = Uuid::new_v4();
+    let mut share = Active {
+        grant,
+        window,
+        session,
+        connection,
+        lease: Lease::new(window, now),
+        last_frame: None,
+        last_input: None,
+    };
+    if assist {
+        share.allow_assistance(now)?;
+    }
     thread::Builder::new()
         .name("operator-mcp-expiry".into())
         .spawn(move || {
@@ -199,15 +231,7 @@ fn open(window: SessionID) -> Result<Value, &'static str> {
             }
         })
         .map_err(|_| "Could not start the sharing safety timer.")?;
-    state.insert(window, Active {
-        grant,
-        window,
-        session,
-        connection,
-        lease: Lease::new(window, Instant::now()),
-        last_frame: None,
-        last_input: None,
-    });
+    state.insert(window, share);
     Ok(json!({ "grant": grant.to_string() }))
 }
 
@@ -221,7 +245,7 @@ fn watch(window: SessionID, grant: Uuid) -> bool {
     if !share.is_same_connection()
         || !primary_display(&share.session)
         || require_operator().is_err()
-        || (share.lease.owns_input(Instant::now()) && !share.keyboard_allowed())
+        || (share.has_input_authority(Instant::now()) && !share.keyboard_allowed())
     {
         if let Some(share) = state.remove(&window) {
             share.close();
@@ -359,7 +383,7 @@ fn send_input(window: SessionID, grant: Uuid, request: InputRequest) -> Result<V
     with_share(window, grant, |share| {
         let now = Instant::now();
         if !share.lease.can_control(&window, share.keyboard_allowed(), now) {
-            return Err("Exclusive control has not been confirmed in Operator.");
+            return Err("Keyboard and mouse input has not been approved in Operator.");
         }
         if share.last_input.is_some_and(|last| now - last < INPUT_INTERVAL) {
             return Err("Input is rate limited; try again shortly.");
@@ -414,6 +438,7 @@ fn describe(window: SessionID, session: &FlutterSession, share: Option<&Active>,
         "active": window == current,
         "view": share.is_some(),
         "input": controlling,
+        "exclusive_input": controlling && share.is_some_and(|share| share.lease.owns_input(now)),
         "awaiting_confirmation": waiting,
         "actions": if controlling { &["desk_status", "desk_frame", "desk_input", "desk_release"][..] }
             else if share.is_some() { &["desk_status", "desk_frame", "desk_release"][..] }
@@ -465,12 +490,13 @@ pub(crate) fn call(window: SessionID, key: &str, param: &str) -> Option<String> 
     }
     let run = || -> Result<Value, &'static str> {
         match key {
-            "operator-mcp-open" => open(window),
+            "operator-mcp-open" => open(window, false),
+            "operator-mcp-assist" => open(window, true),
             "operator-mcp-arm" => {
                 require_operator()?;
                 let mut shares = active()?;
                 let now = Instant::now();
-                if shares.values().any(|share| share.window != window && share.lease.owns_input(now)) {
+                if shares.values().any(|share| share.window != window && share.has_input_authority(now)) {
                     return Err("Return control in the other session first.");
                 }
                 let share = live_share(&mut shares, window, parse_id(param)?)?;
