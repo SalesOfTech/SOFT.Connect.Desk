@@ -206,6 +206,8 @@ class _OperatorMcpSettingsState extends State<OperatorMcpSettingsPanel> {
         _t(text, 'Срок действия сертификата истёк. Перевыпустите его и обновите доверие в Codex.'),
     'Windows Credential Manager could not access the MCP credentials.' =>
         _t(text, 'Диспетчер учётных данных Windows не смог прочитать или сохранить ключи MCP.'),
+    'macOS Keychain could not access the MCP credentials.' =>
+        _t(text, 'Связка ключей macOS не смогла прочитать или сохранить ключи MCP.'),
     'Linux Secret Service is unavailable or locked in this desktop session.' =>
         _t(text, 'Разблокируйте Secret Service в той же графической сессии, где запущен Operator.'),
     'Sign in to Operator first.' => _t(text, 'Чтобы увидеть сеансы, войдите в Operator.'),

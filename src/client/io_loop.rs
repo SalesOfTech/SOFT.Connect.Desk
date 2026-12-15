@@ -464,7 +464,7 @@ impl<T: InvokeUiSession> Remote<T> {
     }
 
     fn handle_disconnected(&self, round: u32) {
-        #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+        #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
         crate::operator_mcp::revoke_connection(&self.sender);
         // set_disconnected_ok is used to check if new connection round is started.
         let _set_disconnected_ok = self
@@ -819,7 +819,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     allow_err!(peer.send(&msg).await);
                 }
             }
-            #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+            #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
             Data::OperatorMcp(command) => {
                 if self.is_connected
                     && peer.is_secured()
@@ -836,7 +836,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 }
             }
             Data::Message(msg) => {
-                #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+                #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
                 if matches!(
                     msg.union.as_ref(),
                     Some(message::Union::MouseEvent(_))
@@ -2370,7 +2370,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                 self.handler.set_permission("recording", p.enabled);
                             }
                             Ok(Permission::BlockInput) => {
-                                #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+                                #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
                                 if !p.enabled {
                                     crate::operator_mcp::revoke_connection(&self.sender);
                                 }
@@ -2383,7 +2383,7 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                     }
                     Some(misc::Union::SwitchDisplay(s)) => {
-                        #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+                        #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
                         crate::operator_mcp::revoke_connection(&self.sender);
                         self.handler.handle_peer_switch_display(&s);
                         if let Some(thread) = self.video_threads.get_mut(&(s.display as usize)) {
@@ -2420,7 +2420,7 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                     }
                     Some(misc::Union::Uac(uac)) => {
-                        #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+                        #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
                         if uac {
                             crate::operator_mcp::revoke_connection(&self.sender);
                         }
@@ -2626,13 +2626,13 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::PeerInfo(pi)) => {
-                    #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+                    #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
                     crate::operator_mcp::revoke_connection(&self.sender);
                     self.handler.set_displays(&pi.displays);
                     self.handler.set_platform_additions(&pi.platform_additions);
                 }
                 Some(message::Union::ScreenshotResponse(response)) => {
-                    #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+                    #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
                     if crate::operator_mcp::accept_frame_response(
                         &self.sender,
                         &response.sid,
@@ -2734,7 +2734,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 self.update_block_input_state(true);
             }
             back_notification::BlockInputState::BlkOnFailed => {
-                #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+                #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
                 crate::operator_mcp::revoke_connection(&self.sender);
                 self.handler.msgbox(
                     "custom-error",
@@ -2749,7 +2749,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 self.update_block_input_state(false);
             }
             back_notification::BlockInputState::BlkOffSucceeded => {
-                #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+                #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
                 crate::operator_mcp::revoke_connection(&self.sender);
                 self.update_block_input_state(false);
             }

@@ -16,19 +16,43 @@ const TLS: &str = "operator-mcp-tls";
 const STORE_ERROR: &str = "Windows Credential Manager could not access the MCP credentials.";
 #[cfg(target_os = "linux")]
 const STORE_ERROR: &str = "Linux Secret Service is unavailable or locked in this desktop session.";
+#[cfg(target_os = "macos")]
+const STORE_ERROR: &str = "macOS Keychain could not access the MCP credentials.";
 const CERT_ERROR: &str = "Could not generate the MCP HTTPS certificate.";
 static CREDENTIALS: Mutex<()> = Mutex::new(());
 
+#[cfg(not(target_os = "macos"))]
 fn entry(name: &str) -> Result<keyring::Entry, &'static str> {
     keyring::Entry::new(SERVICE, name).map_err(|_| STORE_ERROR)
 }
 
-fn read(entry: &keyring::Entry) -> Result<Option<String>, &'static str> {
-    match entry.get_password() {
+#[cfg(not(target_os = "macos"))]
+fn read(name: &str) -> Result<Option<String>, &'static str> {
+    match entry(name)?.get_password() {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(_) => Err(STORE_ERROR),
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn write(name: &str, value: &str) -> Result<(), &'static str> {
+    entry(name)?.set_password(value).map_err(|_| STORE_ERROR)
+}
+
+#[cfg(target_os = "macos")]
+fn read(name: &str) -> Result<Option<String>, &'static str> {
+    match security_framework::passwords::get_generic_password(SERVICE, name) {
+        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| STORE_ERROR),
+        Err(error) if error.code() == -25300 => Ok(None), // errSecItemNotFound
+        Err(_) => Err(STORE_ERROR),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn write(name: &str, value: &str) -> Result<(), &'static str> {
+    security_framework::passwords::set_generic_password(SERVICE, name, value.as_bytes())
+        .map_err(|_| STORE_ERROR)
 }
 
 fn valid_key(key: &str) -> bool {
@@ -37,9 +61,8 @@ fn valid_key(key: &str) -> bool {
 
 pub(super) fn key(rotate: bool) -> Result<Value, &'static str> {
     let _guard = CREDENTIALS.lock().map_err(|_| STORE_ERROR)?;
-    let entry = entry(KEY)?;
     if !rotate {
-        if let Some(key) = read(&entry)? {
+        if let Some(key) = read(KEY)? {
             if !valid_key(&key) {
                 return Err("The MCP key is invalid. Reissue it in Operator settings.");
             }
@@ -49,7 +72,7 @@ pub(super) fn key(rotate: bool) -> Result<Value, &'static str> {
     let mut bytes = [0; 32];
     OsRng.try_fill_bytes(&mut bytes).map_err(|_| STORE_ERROR)?;
     let key = URL_SAFE_NO_PAD.encode(bytes);
-    entry.set_password(&key).map_err(|_| STORE_ERROR)?;
+    write(KEY, &key)?;
     Ok(json!({ "key": key }))
 }
 
@@ -108,12 +131,11 @@ pub(super) fn certificate(host: &str, renew: bool) -> Result<Value, &'static str
         return Err("Enter a valid HTTPS hostname or select a private IP address.");
     }
     let _guard = CREDENTIALS.lock().map_err(|_| STORE_ERROR)?;
-    let entry = entry(TLS)?;
     let host_hash = hex::encode(Sha256::digest(host.as_bytes()));
     let cert = if renew {
         None
     } else {
-        match read(&entry)? {
+        match read(TLS)? {
             Some(raw) => Some(serde_json::from_str::<Certificate>(&raw).map_err(|_| {
                 "The saved MCP certificate is invalid. Reissue it in Operator settings."
             })?),
@@ -125,7 +147,7 @@ pub(super) fn certificate(host: &str, renew: bool) -> Result<Value, &'static str
         _ => {
             let cert = issue(&host, host_hash)?;
             let value = serde_json::to_string(&cert).map_err(|_| STORE_ERROR)?;
-            entry.set_password(&value).map_err(|_| STORE_ERROR)?;
+            write(TLS, &value)?;
             cert
         }
     };

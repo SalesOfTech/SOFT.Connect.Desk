@@ -48,7 +48,7 @@ mod auth_2fa;
     not(any(target_os = "android", target_os = "ios"))
 ))]
 mod operator_auth;
-#[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+#[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
 mod operator_mcp;
 mod trusted_devices;
 #[cfg(not(target_os = "ios"))]

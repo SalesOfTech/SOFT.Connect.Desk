@@ -706,7 +706,7 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
         },
         actionId: kShortcutActionToggleBlockInput));
   }
-  if ((isWindows || isLinux) &&
+  if ((isWindows || isMacOS || isLinux) &&
       isDefaultConn &&
       pi.platform == kPeerPlatformWindows &&
       bind.mainGetCommonSync(key: 'soft-connect-role') == 'operator') {

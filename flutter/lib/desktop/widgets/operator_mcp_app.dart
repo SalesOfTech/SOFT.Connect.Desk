@@ -8,7 +8,7 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'operator_mcp_server.dart';
 
 bool get operatorMcpSupported =>
-    (isWindows || isLinux) &&
+    (isWindows || isMacOS || isLinux) &&
     bind.mainGetCommonSync(key: 'soft-connect-role') == 'operator';
 
 Future<Map<String, dynamic>> operatorMcpAppCall(String action) async {

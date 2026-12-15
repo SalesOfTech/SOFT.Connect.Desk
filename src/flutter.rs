@@ -2366,7 +2366,7 @@ pub mod sessions {
         SESSIONS.read().unwrap().values().cloned().collect()
     }
 
-    #[cfg(all(any(windows, target_os = "linux"), feature = "soft-connect-operator"))]
+    #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "soft-connect-operator"))]
     pub(crate) fn operator_mcp_tab_ids(session: &FlutterSession) -> Vec<SessionID> {
         session.ui_handler.session_handlers.read()
             .map(|handlers| handlers.keys().copied().collect())

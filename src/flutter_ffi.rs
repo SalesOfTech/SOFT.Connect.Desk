@@ -307,7 +307,7 @@ pub fn will_session_close_close_session(session_id: SessionID) -> SyncReturn<boo
 
 pub fn session_close(session_id: SessionID) {
     let session = sessions::remove_session_by_session_id(&session_id);
-    #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+    #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
     crate::operator_mcp::revoke_window(&session_id);
     if let Some(session) = session {
         crate::keyboard::shortcuts::clear_session_state(&session_id);
@@ -2761,7 +2761,7 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
-    #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+    #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
     if let Some(value) = crate::operator_mcp::app_call(&key) {
         return value;
     }
@@ -3112,7 +3112,7 @@ pub fn session_get_common(
     key: String,
     #[allow(unused_variables)] param: String,
 ) -> Option<String> {
-    #[cfg(all(any(windows, target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
+    #[cfg(all(any(windows, target_os = "macos", target_os = "linux"), feature = "flutter", feature = "soft-connect-operator"))]
     if let Some(result) = crate::operator_mcp::call(session_id, &key, &param) {
         return Some(result);
     }
