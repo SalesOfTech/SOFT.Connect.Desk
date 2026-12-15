@@ -136,6 +136,12 @@ impl Active {
         self.lease.owns_input(now) || self.lease.can_control(&self.window, true, now)
     }
 
+    fn ordinary_lock_allowed(&self) -> bool {
+        self.keyboard_allowed()
+            && self.session.lc.read().is_ok_and(|config|
+                config.peer_info.as_ref().is_some_and(super::input::ordinary_lock_supported))
+    }
+
     fn local_clipboard_allowed(&self) -> bool {
         self.session.get_toggle_option("disable-clipboard".to_owned()) &&
             self.session.server_clipboard_enabled.read().is_ok_and(|allowed| *allowed) &&
@@ -178,6 +184,7 @@ fn block_input(block: bool) -> Message {
     let mut misc = Misc::new();
     misc.set_option(OptionMessage {
         block_input: (if block { BoolOption::Yes } else { BoolOption::No }).into(),
+        ordinary_desktop_block_input: true,
         ..Default::default()
     });
     let mut message = Message::new();
@@ -316,7 +323,7 @@ pub(crate) fn permits_wire(connection: &UnboundedSender<Data>, command: &WireCom
             let now = Instant::now();
             match command.kind {
                 WireKind::Frame => share.lease.can_view(&share.window, now),
-                WireKind::Lock => share.lease.owns_input(now) && share.keyboard_allowed(),
+                WireKind::Lock => share.lease.owns_input(now) && share.ordinary_lock_allowed(),
                 WireKind::Input => share
                     .lease
                     .can_control(&share.window, share.keyboard_allowed(), now),
@@ -515,10 +522,12 @@ pub(crate) fn call(window: SessionID, key: &str, param: &str) -> Option<String> 
                     return Err("Return control in the other session first.");
                 }
                 let share = live_share(&mut shares, window, parse_id(param)?)?;
-                let keyboard_allowed = share.keyboard_allowed();
+                if !share.ordinary_lock_allowed() {
+                    return Err("Exclusive control requires an updated Windows Support with ordinary-desktop input locking. You can still use assisted input when allowed.");
+                }
                 share
                     .lease
-                    .request_lock(&window, keyboard_allowed, now)
+                    .request_lock(&window, true, now)
                     .map_err(|error| match error {
                         LeaseError::LockUnavailable => "The session does not allow keyboard input.",
                         _ => "The lock cannot be requested in the current sharing state.",
@@ -527,8 +536,8 @@ pub(crate) fn call(window: SessionID, key: &str, param: &str) -> Option<String> 
                 Ok(json!({ "waiting_for_confirmation": true }))
             }
             "operator-mcp-confirm" => with_share(window, parse_id(param)?, |share| {
-                if !share.keyboard_allowed() {
-                    return Err("The session no longer allows keyboard input.");
+                if !share.ordinary_lock_allowed() {
+                    return Err("The session no longer allows exclusive input.");
                 }
                 share
                     .lease

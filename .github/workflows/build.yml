@@ -78,6 +78,11 @@ jobs:
       - name: Check locked Cargo dependencies
         run: cargo metadata --locked --format-version 1 > /dev/null
 
+      - name: Test release and expiry of the scoped input lock
+        run: |
+          rustc --edition 2021 --test src/server/ordinary_input_lock.rs -o "${RUNNER_TEMP}/ordinary-input-lock-test"
+          "${RUNNER_TEMP}/ordinary-input-lock-test"
+
       - name: Cache Rust bridge tools
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         with:

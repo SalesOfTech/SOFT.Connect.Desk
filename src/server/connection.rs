@@ -287,8 +287,8 @@ enum MessageInput {
     Key((KeyEvent, bool)),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Pointer((PointerDeviceEvent, i32)),
-    BlockOn,
-    BlockOff,
+    BlockOn { ordinary_desktop_only: bool },
+    BlockOff { ordinary_desktop_only: bool },
 }
 
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
@@ -867,6 +867,9 @@ impl Connection<'_> {
                             }
                             if &name == "keyboard" {
                                 conn.keyboard = enabled;
+                                if !enabled {
+                                    conn.tx_input.send(MessageInput::BlockOff { ordinary_desktop_only: true }).ok();
+                                }
                                 conn.send_permission(Permission::Keyboard, enabled).await;
                                 // Until authorized, only record the value; try_sub_monitor_services subscribes from it.
                                 if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
@@ -932,6 +935,9 @@ impl Connection<'_> {
                                 conn.send_permission(Permission::Recording, enabled).await;
                             } else if &name == "block_input" {
                                 conn.block_input = enabled;
+                                if !enabled {
+                                    conn.tx_input.send(MessageInput::BlockOff { ordinary_desktop_only: true }).ok();
+                                }
                                 conn.send_permission(Permission::BlockInput, enabled).await;
                             } else if &name == "privacy_mode" {
                                 #[cfg(windows)]
@@ -1343,8 +1349,23 @@ impl Connection<'_> {
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn ordinary_block_desktop() -> bool {
+        #[cfg(windows)]
+        {
+            crate::platform::windows::desk_ordinary_input_desktop()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn handle_input(receiver: std_mpsc::Receiver<MessageInput>, tx: Sender) {
-        let mut block_input_mode = false;
+        use super::ordinary_input_lock::InputBlockMode;
+        use std::time::Instant as InputClock;
+
+        let mut block_input_mode: Option<InputBlockMode> = None;
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
             rdev::set_mouse_extra_info(enigo::ENIGO_INPUT_EXTRA_VALUE);
@@ -1353,7 +1374,24 @@ impl Connection<'_> {
         #[cfg(target_os = "macos")]
         reset_input_ondisconn();
         loop {
-            match receiver.recv_timeout(std::time::Duration::from_millis(500)) {
+            let next = receiver.recv_timeout(std::time::Duration::from_millis(500));
+            if block_input_mode
+                .as_ref()
+                .is_some_and(|mode| mode.should_release(InputClock::now(), Self::ordinary_block_desktop))
+            {
+                let (released, _) = crate::platform::block_input(false);
+                block_input_mode = None;
+                Self::send_block_input_error(
+                    &tx,
+                    back_notification::BlockInputState::BlkOffSucceeded,
+                    String::new(),
+                );
+                if !released {
+                    // Windows also releases input when the thread that blocked it exits.
+                    break;
+                }
+            }
+            match next {
                 Ok(v) => match v {
                     MessageInput::Mouse(mouse_input) => {
                         handle_mouse(
@@ -1381,10 +1419,18 @@ impl Connection<'_> {
                     MessageInput::Pointer((msg, id)) => {
                         handle_pointer(&msg, id);
                     }
-                    MessageInput::BlockOn => {
+                    MessageInput::BlockOn { ordinary_desktop_only } => {
+                        if !InputBlockMode::can_start(ordinary_desktop_only, Self::ordinary_block_desktop) {
+                            Self::send_block_input_error(
+                                &tx,
+                                back_notification::BlockInputState::BlkOnFailed,
+                                "Exclusive control is unavailable outside the ordinary Windows desktop.".into(),
+                            );
+                            continue;
+                        }
                         let (ok, msg) = crate::platform::block_input(true);
                         if ok {
-                            block_input_mode = true;
+                            block_input_mode = Some(InputBlockMode::begin(ordinary_desktop_only, InputClock::now()));
                         } else {
                             Self::send_block_input_error(
                                 &tx,
@@ -1393,10 +1439,23 @@ impl Connection<'_> {
                             );
                         }
                     }
-                    MessageInput::BlockOff => {
+                    MessageInput::BlockOff { ordinary_desktop_only } => {
+                        if ordinary_desktop_only && !block_input_mode.as_ref().is_some_and(InputBlockMode::is_scoped) {
+                            continue;
+                        }
                         let (ok, msg) = crate::platform::block_input(false);
-                        if ok {
-                            block_input_mode = false;
+                        if ordinary_desktop_only {
+                            Self::send_block_input_error(
+                                &tx,
+                                back_notification::BlockInputState::BlkOffSucceeded,
+                                String::new(),
+                            );
+                            if !ok {
+                                break;
+                            }
+                            block_input_mode = None;
+                        } else if ok {
+                            block_input_mode = None;
                         } else {
                             Self::send_block_input_error(
                                 &tx,
@@ -1406,13 +1465,16 @@ impl Connection<'_> {
                         }
                     }
                 },
-                Err(err) => {
-                    if block_input_mode {
+                Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                    if matches!(block_input_mode, Some(InputBlockMode::Manual)) {
                         let _ = crate::platform::block_input(true);
                     }
-                    if std_mpsc::RecvTimeoutError::Disconnected == err {
-                        break;
+                }
+                Err(std_mpsc::RecvTimeoutError::Disconnected) => {
+                    if block_input_mode.is_some() {
+                        let _ = crate::platform::block_input(false);
                     }
+                    break;
                 }
             }
         }
@@ -2078,6 +2140,7 @@ impl Connection<'_> {
         {
             platform_additions.insert("soft_desk_click_v1".into(), json!(true));
             platform_additions.insert("soft_desk_ordinary_input_v1".into(), json!(true));
+            platform_additions.insert("soft_desk_ordinary_lock_v1".into(), json!(true));
             platform_additions.insert("soft_desk_local_clipboard_v1".into(), json!(true));
             platform_additions.insert("soft_desk_local_clipboard_allowed".into(), json!(self.clipboard));
             platform_additions.insert(
@@ -5229,6 +5292,9 @@ impl Connection<'_> {
         if let Ok(q) = o.disable_keyboard.enum_value() {
             if q != BoolOption::NotSet {
                 self.disable_keyboard = q == BoolOption::Yes;
+                if self.disable_keyboard {
+                    self.tx_input.send(MessageInput::BlockOff { ordinary_desktop_only: true }).ok();
+                }
                 if let Some(s) = self.server.upgrade() {
                     s.write().unwrap().subscribe(
                         super::clipboard_service::NAME,
@@ -5268,13 +5334,19 @@ impl Connection<'_> {
             }
         }
         if let Ok(q) = o.block_input.enum_value() {
-            if self.keyboard && self.block_input {
+            let ordinary_desktop_only = o.ordinary_desktop_block_input;
+            let ordinary_remote = ordinary_desktop_only && self.authorized && self.is_remote();
+            if ordinary_remote && q == BoolOption::No {
+                // Revocation must not prevent release of an existing lock.
+                self.tx_input.send(MessageInput::BlockOff { ordinary_desktop_only }).ok();
+            } else if self.keyboard && self.block_input &&
+                (!ordinary_desktop_only || (ordinary_remote && self.peer_keyboard_enabled())) {
                 match q {
                     BoolOption::Yes => {
-                        self.tx_input.send(MessageInput::BlockOn).ok();
+                        self.tx_input.send(MessageInput::BlockOn { ordinary_desktop_only }).ok();
                     }
                     BoolOption::No => {
-                        self.tx_input.send(MessageInput::BlockOff).ok();
+                        self.tx_input.send(MessageInput::BlockOff { ordinary_desktop_only }).ok();
                     }
                     _ => {}
                 }
@@ -6170,6 +6242,12 @@ impl Connection<'_> {
         option: &OptionMessage,
     ) -> (Option<OptionMessage>, Option<&'static str>) {
         match conn_type {
+            AuthConnType::Remote if option.ordinary_desktop_block_input => {
+                let mut scoped = option.clone();
+                scoped.block_input = BoolOption::NotSet.into();
+                scoped.ordinary_desktop_block_input = false;
+                (Self::option_has_any_field(&scoped).then_some(scoped), Some("login.option"))
+            }
             AuthConnType::Remote => (Some(option.clone()), None),
             AuthConnType::ViewCamera => Self::scoped_view_camera_option(option),
             AuthConnType::Terminal => Self::scoped_terminal_login_option(option),
@@ -6264,6 +6342,7 @@ impl Connection<'_> {
             && Self::is_bool_option_not_set(option.disable_camera)
             && Self::is_bool_option_not_set(option.terminal_persistent)
             && Self::is_bool_option_not_set(option.show_my_cursor)
+            && !option.ordinary_desktop_block_input
     }
 
     fn is_connection_housekeeping_message(msg: &Message) -> bool {
@@ -6405,7 +6484,8 @@ impl Connection<'_> {
             && Self::is_bool_option_not_set(option.follow_remote_window)
             && Self::is_bool_option_not_set(option.disable_camera)
             && Self::is_bool_option_not_set(option.terminal_persistent)
-            && Self::is_bool_option_not_set(option.show_my_cursor))
+            && Self::is_bool_option_not_set(option.show_my_cursor)
+            && !option.ordinary_desktop_block_input)
     }
 
     fn option_has_non_terminal_login_field(option: &OptionMessage) -> bool {
@@ -6425,6 +6505,7 @@ impl Connection<'_> {
             || !Self::is_bool_option_not_set(option.follow_remote_window)
             || !Self::is_bool_option_not_set(option.disable_camera)
             || !Self::is_bool_option_not_set(option.show_my_cursor)
+            || option.ordinary_desktop_block_input
     }
 
     fn option_has_any_field(option: &OptionMessage) -> bool {
@@ -8208,6 +8289,23 @@ mod test {
         for (conn_type, messages) in cases {
             assert_scopes(conn_type, messages);
         }
+    }
+
+    #[test]
+    fn scoped_input_lock_is_not_a_login_option() {
+        let option = OptionMessage {
+            ordinary_desktop_block_input: true,
+            block_input: BoolOption::Yes.into(),
+            image_quality: ImageQuality::Balanced.into(),
+            ..Default::default()
+        };
+        let (scoped, violation) = Connection::scoped_login_option(AuthConnType::Remote, &option);
+        assert_eq!(violation, Some("login.option"));
+        let scoped = scoped.unwrap();
+        assert!(!scoped.ordinary_desktop_block_input);
+        assert_eq!(scoped.block_input.enum_value(), Ok(BoolOption::NotSet));
+        assert_eq!(scoped.image_quality.enum_value(), Ok(ImageQuality::Balanced));
+        assert!(!Connection::is_supported_decoding_only_option(&option));
     }
 
     #[test]

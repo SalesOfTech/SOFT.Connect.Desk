@@ -145,6 +145,12 @@ pub(super) fn ordinary_input_supported(peer: &PeerInfo) -> bool {
             .and_then(|caps| caps.get("soft_desk_ordinary_input_v1").and_then(|value| value.as_bool())) == Some(true)
 }
 
+pub(super) fn ordinary_lock_supported(peer: &PeerInfo) -> bool {
+    ordinary_input_supported(peer) &&
+        serde_json::from_str::<serde_json::Value>(&peer.platform_additions).ok()
+            .and_then(|caps| caps.get("soft_desk_ordinary_lock_v1").and_then(|value| value.as_bool())) == Some(true)
+}
+
 pub(super) fn local_clipboard_supported(peer: &PeerInfo) -> bool {
     ordinary_input_supported(peer) &&
         serde_json::from_str::<serde_json::Value>(&peer.platform_additions).ok()
@@ -214,5 +220,18 @@ mod tests {
             assert_eq!(event.chr(), u32::from(key));
         }
         assert!(!Input::Shortcut { shortcut: Shortcut::Save }.uses_local_clipboard());
+    }
+
+    #[test]
+    fn exclusive_lock_requires_the_new_windows_capability() {
+        let mut peer = PeerInfo {platform: "Windows".into(), ..PeerInfo::default()};
+        peer.platform_additions = r#"{"soft_desk_ordinary_input_v1":true}"#.into();
+        assert!(ordinary_input_supported(&peer));
+        assert!(!ordinary_lock_supported(&peer));
+        peer.platform_additions =
+            r#"{"soft_desk_ordinary_input_v1":true,"soft_desk_ordinary_lock_v1":true}"#.into();
+        assert!(ordinary_lock_supported(&peer));
+        peer.platform = "macOS".into();
+        assert!(!ordinary_lock_supported(&peer));
     }
 }
