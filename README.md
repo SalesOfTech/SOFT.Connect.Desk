@@ -3,7 +3,7 @@
 Branded self-hosted remote support client by **Sales Of Tech**.
 
 Development base: RustDesk **1.5.5** (`c8fcee54`). The branded version is
-`1.5.5-soft.1` (Flutter build 73).
+`1.5.5-soft.2` (Flutter build 74).
 
 - Product: **SOFT.Connect.Desk**
 - Website: <https://connect.salesof.tech>
