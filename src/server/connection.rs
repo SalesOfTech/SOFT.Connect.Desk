@@ -2077,6 +2077,7 @@ impl Connection<'_> {
         #[cfg(target_os = "windows")]
         {
             platform_additions.insert("soft_desk_click_v1".into(), json!(true));
+            platform_additions.insert("soft_desk_ordinary_input_v1".into(), json!(true));
             platform_additions.insert(
                 "is_installed".into(),
                 json!(crate::platform::is_installed()),

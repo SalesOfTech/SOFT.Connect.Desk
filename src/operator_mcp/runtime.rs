@@ -128,6 +128,8 @@ impl Active {
             .read()
             .is_ok_and(|allowed| *allowed)
             && !self.session.get_toggle_option("view-only".to_owned())
+            && self.session.lc.read().is_ok_and(|config|
+                config.peer_info.as_ref().is_some_and(super::input::ordinary_input_supported))
     }
 
     fn has_input_authority(&self, now: Instant) -> bool {
@@ -383,7 +385,7 @@ fn send_input(window: SessionID, grant: Uuid, request: InputRequest) -> Result<V
     with_share(window, grant, |share| {
         let now = Instant::now();
         if !share.lease.can_control(&window, share.keyboard_allowed(), now) {
-            return Err("Keyboard and mouse input has not been approved in Operator.");
+            return Err("Input needs a current Windows Support build and approval in Operator.");
         }
         if share.last_input.is_some_and(|last| now - last < INPUT_INTERVAL) {
             return Err("Input is rate limited; try again shortly.");
@@ -393,7 +395,9 @@ fn send_input(window: SessionID, grant: Uuid, request: InputRequest) -> Result<V
             .as_ref()
             .filter(|frame| frame.id == expected_frame && now - frame.captured < MAX_FRAME_AGE)
             .ok_or("Capture a new frame before sending input.")?;
-        share.wire(WireKind::Input, request.input.messages(frame.width, frame.height)?)?;
+        let messages = request.input.messages(frame.width, frame.height)?;
+        share.last_frame = None;
+        share.wire(WireKind::Input, messages)?;
         share.last_input = Some(now);
         Ok(json!({ "session_id": window.to_string(), "queued": true }))
     })

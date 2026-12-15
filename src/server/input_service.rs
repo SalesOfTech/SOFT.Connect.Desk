@@ -1289,8 +1289,12 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
 
     let buttons = evt.mask >> 3;
     let evt_type = evt.mask & MOUSE_TYPE_MASK;
+    #[cfg(not(windows))]
+    if evt.ordinary_desktop_only {
+        return;
+    }
     #[cfg(windows)]
-    if evt_type == MOUSE_TYPE_CLICK {
+    if evt.ordinary_desktop_only || evt_type == MOUSE_TYPE_CLICK {
         if !crate::platform::windows::desk_ordinary_input_desktop() {
             return;
         }
@@ -2219,7 +2223,13 @@ fn release_shift_for_char_input(en: &mut Enigo) {
 
 fn legacy_keyboard_mode(evt: &KeyEvent) {
     #[cfg(windows)]
-    crate::platform::windows::try_change_desktop();
+    if evt.ordinary_desktop_only {
+        if !crate::platform::windows::desk_ordinary_input_desktop() {
+            return;
+        }
+    } else {
+        crate::platform::windows::try_change_desktop();
+    }
     let mut to_release: Vec<Key> = Vec::new();
 
     let mut en = ENIGO.lock().unwrap();
@@ -2498,6 +2508,15 @@ fn is_legacy_mode(evt: &KeyEvent) -> bool {
 
 pub fn handle_key_(evt: &KeyEvent) {
     if EXITING.load(Ordering::SeqCst) {
+        return;
+    }
+    #[cfg(not(windows))]
+    if evt.ordinary_desktop_only {
+        return;
+    }
+    #[cfg(windows)]
+    if evt.ordinary_desktop_only && (evt.mode.enum_value() != Ok(KeyboardMode::Legacy) ||
+        !crate::platform::windows::desk_ordinary_input_desktop()) {
         return;
     }
 

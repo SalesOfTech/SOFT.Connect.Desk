@@ -310,6 +310,7 @@ jobs:
           name: SOFT.Connect.Desk-Windows-${{ env.BUILD_ROLE }}
           retention-days: 14
           path: dist/windows
+          if-no-files-found: error
 
       - name: Upload Windows portable test artifact
         if: github.event_name == 'workflow_dispatch' && inputs.package == 'portable'
@@ -437,6 +438,7 @@ jobs:
           name: SOFT.Connect.Desk-Windows-ARM64-${{ env.BUILD_ROLE }}
           retention-days: 14
           path: dist/windows
+          if-no-files-found: error
 
   linux:
     name: Linux x64
@@ -917,6 +919,7 @@ jobs:
           name: SOFT.Connect.Desk-macOS-${{ matrix.arch }}-${{ matrix.role }}
           retention-days: 14
           path: dist/macos
+          if-no-files-found: error
 
   release:
     name: Publish GitHub Release
@@ -971,14 +974,7 @@ jobs:
               -print0
           )
 
-          if ! find "${staging}" -maxdepth 1 -type f -name 'SOFT.Connect.Desk-Support-*' -print -quit | grep -q .; then
-            echo "No Support release files found" >&2
-            exit 1
-          fi
-          if ! find "${staging}" -maxdepth 1 -type f -name 'SOFT.Connect.Desk-Operator-*' -print -quit | grep -q .; then
-            echo "No Operator release files found" >&2
-            exit 1
-          fi
+          bash .github/scripts/verify-desktop-assets.sh "${staging}"
 
           source_archive="${staging}/SOFT.Connect.Desk-${GITHUB_REF_NAME}-source.tar.gz"
           git ls-files --recurse-submodules -z \

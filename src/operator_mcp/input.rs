@@ -1,8 +1,8 @@
 use crate::common::input::{
-    MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_TYPE_DOWN, MOUSE_TYPE_MOVE, MOUSE_TYPE_UP,
+    MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_TYPE_CLICK, MOUSE_TYPE_MOVE,
     MOUSE_TYPE_WHEEL,
 };
-use base::message_proto::{ControlKey, KeyEvent, KeyboardMode, Message, MouseEvent};
+use base::message_proto::{ControlKey, KeyEvent, KeyboardMode, Message, MouseEvent, PeerInfo};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -71,11 +71,7 @@ impl Input {
                     Button::Left => MOUSE_BUTTON_LEFT,
                     Button::Right => MOUSE_BUTTON_RIGHT,
                 } << 3;
-                vec![
-                    mouse(MOUSE_TYPE_MOVE, x, y),
-                    mouse(MOUSE_TYPE_DOWN | button, x, y),
-                    mouse(MOUSE_TYPE_UP | button, x, y),
-                ]
+                vec![mouse(MOUSE_TYPE_CLICK | button, x, y)]
             }
             Self::Scroll { x, y, ticks } => {
                 validate_position(x, y)?;
@@ -134,7 +130,14 @@ impl Input {
     }
 }
 
-fn keyboard(event: KeyEvent) -> Message {
+pub(super) fn ordinary_input_supported(peer: &PeerInfo) -> bool {
+    peer.platform.eq_ignore_ascii_case("windows") && peer.platform_additions.len() <= 16_384 &&
+        serde_json::from_str::<serde_json::Value>(&peer.platform_additions).ok()
+            .and_then(|caps| caps.get("soft_desk_ordinary_input_v1").and_then(|value| value.as_bool())) == Some(true)
+}
+
+fn keyboard(mut event: KeyEvent) -> Message {
+    event.ordinary_desktop_only = true;
     let mut message = Message::new();
     message.set_key_event(event);
     message
@@ -146,6 +149,7 @@ fn mouse(mask: i32, x: i32, y: i32) -> Message {
         mask,
         x,
         y,
+        ordinary_desktop_only: true,
         ..Default::default()
     });
     message
@@ -162,10 +166,25 @@ mod tests {
         assert_eq!(save.len(), 1);
         let event = save[0].key_event();
         assert!(event.press);
+        assert!(event.ordinary_desktop_only);
         assert_eq!(event.modifiers.len(), 1);
         assert_eq!(event.modifiers[0].enum_value_or(ControlKey::Unknown), ControlKey::Control);
         assert_eq!(event.chr(), 's' as u32);
         assert!(serde_json::from_str::<Input>(r#"{"action":"shortcut","shortcut":"ctrl_alt_delete"}"#).is_err());
         assert!(serde_json::from_str::<Input>(r#"{"action":"shortcut","shortcut":"save","modifiers":["meta"]}"#).is_err());
+    }
+
+    #[test]
+    fn clicks_are_one_guarded_packet_for_updated_windows_only() {
+        let packets = Input::Click {x: 2, y: 3, button: Button::Right}.messages(100, 100).unwrap();
+        assert_eq!(packets.len(), 1);
+        assert!(packets[0].mouse_event().ordinary_desktop_only);
+        assert_eq!(packets[0].mouse_event().mask, MOUSE_TYPE_CLICK | (MOUSE_BUTTON_RIGHT << 3));
+        let mut peer = PeerInfo {platform: "Windows".into(), ..PeerInfo::default()};
+        assert!(!ordinary_input_supported(&peer));
+        peer.platform_additions = r#"{"soft_desk_ordinary_input_v1":true}"#.into();
+        assert!(ordinary_input_supported(&peer));
+        peer.platform = "Linux".into();
+        assert!(!ordinary_input_supported(&peer));
     }
 }

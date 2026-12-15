@@ -199,6 +199,7 @@ message MouseEvent {
   sint32 x = 2;
   sint32 y = 3;
   repeated ControlKey modifiers = 4;
+  bool ordinary_desktop_only = 5;
 }
 
 enum KeyboardMode{
@@ -312,6 +313,7 @@ message KeyEvent {
   }
   repeated ControlKey modifiers = 8;
   KeyboardMode mode = 9;
+  bool ordinary_desktop_only = 10;
 }
 
 message CursorData {
