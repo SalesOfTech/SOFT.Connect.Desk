@@ -22,7 +22,6 @@ on:
           - windows
           - windows-x64
           - operator-x64
-          - linux
           - macos
       package:
         description: Package set to upload
@@ -442,7 +441,7 @@ jobs:
   linux:
     name: Linux x64
     needs: bridge
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux' || (inputs.platform == 'operator-x64' && inputs.role == 'operator')
+    if: ${{ false }} # Linux desktop packages are out of scope for this release.
     runs-on: ubuntu-22.04
     steps:
       - name: Free runner disk space
@@ -542,7 +541,7 @@ jobs:
   linux-arm64:
     name: Linux ARM64
     needs: bridge
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    if: ${{ false }}
     runs-on: ubuntu-22.04-arm
     steps:
       - name: Free runner disk space
@@ -621,7 +620,7 @@ jobs:
     needs:
       - bridge
       - linux
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    if: ${{ false }}
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout source
@@ -687,7 +686,7 @@ jobs:
     needs:
       - bridge
       - linux-arm64
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    if: ${{ false }}
     runs-on: ubuntu-22.04-arm
     steps:
       - name: Checkout source
@@ -753,7 +752,7 @@ jobs:
     needs:
       - bridge
       - linux
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    if: ${{ false }}
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout source
@@ -925,11 +924,6 @@ jobs:
     needs:
       - windows
       - windows-arm64
-      - linux
-      - linux-arm64
-      - flatpak
-      - flatpak-arm64
-      - archlinux
       - macos
     runs-on: ubuntu-22.04
     permissions:

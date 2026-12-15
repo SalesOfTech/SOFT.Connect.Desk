@@ -8,10 +8,21 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Input {
+    Move { x: i32, y: i32 },
     Click { x: i32, y: i32, button: Button },
     Scroll { x: i32, y: i32, ticks: i32 },
     Key { key: Key },
+    Shortcut { shortcut: Shortcut },
     Text { text: String },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Shortcut {
+    SelectAll,
+    Save,
+    Find,
+    Undo,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +61,10 @@ impl Input {
             }
         };
         Ok(match self {
+            Self::Move { x, y } => {
+                validate_position(x, y)?;
+                vec![mouse(MOUSE_TYPE_MOVE, x, y)]
+            }
             Self::Click { x, y, button } => {
                 validate_position(x, y)?;
                 let button = match button {
@@ -94,6 +109,19 @@ impl Input {
                 });
                 vec![keyboard(event)]
             }
+            Self::Shortcut { shortcut } => {
+                let mut event = KeyEvent::new();
+                event.press = true;
+                event.mode = KeyboardMode::Legacy.into();
+                event.modifiers.push(ControlKey::Control.into());
+                event.set_chr(match shortcut {
+                    Shortcut::SelectAll => 'a',
+                    Shortcut::Save => 's',
+                    Shortcut::Find => 'f',
+                    Shortcut::Undo => 'z',
+                } as u32);
+                vec![keyboard(event)]
+            }
             Self::Text { text } => {
                 if text.is_empty() || text.len() > 2048 || text.chars().any(char::is_control) {
                     return Err("Send 1–2048 UTF-8 bytes of text without control characters.");
@@ -121,4 +149,23 @@ fn mouse(mask: i32, x: i32, y: i32) -> Message {
         ..Default::default()
     });
     message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_accepts_only_named_application_actions() {
+        let save = serde_json::from_str::<Input>(r#"{"action":"shortcut","shortcut":"save"}"#)
+            .unwrap().messages(1920, 1080).unwrap();
+        assert_eq!(save.len(), 1);
+        let event = save[0].key_event();
+        assert!(event.press);
+        assert_eq!(event.modifiers.len(), 1);
+        assert_eq!(event.modifiers[0].enum_value_or(ControlKey::Unknown), ControlKey::Control);
+        assert_eq!(event.chr(), 's' as u32);
+        assert!(serde_json::from_str::<Input>(r#"{"action":"shortcut","shortcut":"ctrl_alt_delete"}"#).is_err());
+        assert!(serde_json::from_str::<Input>(r#"{"action":"shortcut","shortcut":"save","modifiers":["meta"]}"#).is_err());
+    }
 }

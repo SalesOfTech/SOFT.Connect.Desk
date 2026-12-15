@@ -434,7 +434,9 @@ fn run_cursor(sp: MouseCursorService, state: &mut StateCursor) -> ResultType<()>
                 #[cfg(all(target_os = "linux", feature = "drm"))]
                 {
                     const CURSOR_CACHE_MAX: usize = 64;
-                    if state.cached_cursor_data.len() >= CURSOR_CACHE_MAX {
+                    if state.cached_cursor_data.len() >= CURSOR_CACHE_MAX
+                        && super::drm_capturer::is_available_cached()
+                    {
                         state.cached_cursor_data.clear();
                         CURSOR_SHAPES.lock().unwrap().clear();
                         // The shape being sent was kept above; keep it past the clear.
@@ -834,7 +836,7 @@ async fn set_uinput_resolution(minx: i32, maxx: i32, miny: i32, maxy: i32) -> Re
 pub fn is_left_up(evt: &MouseEvent) -> bool {
     let buttons = evt.mask >> 3;
     let evt_type = evt.mask & MOUSE_TYPE_MASK;
-    buttons == MOUSE_BUTTON_LEFT && evt_type == MOUSE_TYPE_UP
+    buttons == MOUSE_BUTTON_LEFT && matches!(evt_type, MOUSE_TYPE_UP | MOUSE_TYPE_CLICK)
 }
 
 #[cfg(windows)]
@@ -1289,6 +1291,17 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
     crate::platform::windows::try_change_desktop();
     let buttons = evt.mask >> 3;
     let evt_type = evt.mask & MOUSE_TYPE_MASK;
+    let click = if evt_type == MOUSE_TYPE_CLICK {
+        if !cfg!(target_os = "windows") || !evt.modifiers.is_empty() || evt.x < 0 || evt.y < 0 {
+            return;
+        }
+        match buttons {
+            MOUSE_BUTTON_LEFT => Some(MouseButton::Left),
+            MOUSE_BUTTON_RIGHT => Some(MouseButton::Right),
+            _ => return,
+        }
+    } else { None };
+    let evt_type = if click.is_some() { MOUSE_TYPE_MOVE } else { evt_type };
     let mut en = ENIGO.lock().unwrap();
     #[cfg(target_os = "macos")]
     en.set_ignore_flags(enigo_ignore_flags());
@@ -1299,7 +1312,7 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
         #[cfg(target_os = "macos")]
         en.reset_flag();
         for ref ck in evt.modifiers.iter() {
-            if let Some(key) = KEY_MAP.get(&ck.value()) {
+            if let Some(key) = MODIFIER_MAP.get(&ck.value()) {
                 #[cfg(target_os = "macos")]
                 en.add_flag(key);
                 #[cfg(not(target_os = "macos"))]
@@ -1332,6 +1345,9 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
             #[cfg(not(target_os = "linux"))]
             let (mx, my) = (evt.x, evt.y);
             en.mouse_move_to(mx, my);
+            if let Some(button) = click {
+                en.mouse_click(button);
+            }
             // Only the uinput point is in the layout space the calibration measures in.
             #[cfg(all(target_os = "linux", feature = "drm"))]
             if uinput {
@@ -1525,16 +1541,6 @@ fn handle_scale(scale: i32) {
             en.mouse_scroll_y(scale);
         }
     }
-}
-
-pub fn is_enter(evt: &KeyEvent) -> bool {
-    if let Some(key_event::Union::ControlKey(ck)) = evt.union {
-        if ck.value() == ControlKey::Return.value() || ck.value() == ControlKey::NumpadEnter.value()
-        {
-            return true;
-        }
-    }
-    return false;
 }
 
 pub async fn lock_screen() {
@@ -2628,6 +2634,8 @@ impl Drop for TemporaryMouseMoveHandle {
 lazy_static::lazy_static! {
     static ref MODIFIER_MAP: HashMap<i32, Key> = [
         (ControlKey::Alt, Key::Alt),
+        (ControlKey::Menu, Key::Alt),
+        (ControlKey::Option, Key::Option),
         (ControlKey::RAlt, Key::RightAlt),
         (ControlKey::Control, Key::Control),
         (ControlKey::RControl, Key::RightControl),
