@@ -359,6 +359,13 @@ jobs:
         with:
           version: "15.0.6"
 
+      - name: Provide ZIP extraction for Flutter on Windows ARM64
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            cygpath -aw "$GITHUB_WORKSPACE/.github/scripts/windows-zip-tools" >> "$GITHUB_PATH"
+          fi
+
       - name: Install Flutter 3.44
         id: flutter-arm64
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
@@ -371,13 +378,21 @@ jobs:
         shell: pwsh
         run: |
           $flutterRoot = "${{ steps.flutter-arm64.outputs['CACHE-PATH'] }}"
+          $updateDart = Join-Path $flutterRoot "bin\internal\update_dart_sdk.ps1"
+          if (-not (Test-Path -LiteralPath $updateDart -PathType Leaf)) {
+            throw "Flutter SDK was not extracted: $updateDart"
+          }
           Remove-Item -Force "$flutterRoot\bin\cache\engine-dart-sdk.stamp" -ErrorAction SilentlyContinue
-          & "$flutterRoot\bin\internal\update_dart_sdk.ps1"
-          & "$flutterRoot\bin\flutter.bat" precache --windows
+          & $updateDart
           $dartVersion = & "$flutterRoot\bin\dart.bat" --version 2>&1 | Out-String
           Write-Host $dartVersion
-          if ($dartVersion -notmatch "windows_arm64") {
+          if ($LASTEXITCODE -ne 0 -or $dartVersion -notmatch "windows_arm64") {
             throw "Expected native windows_arm64 Dart SDK"
+          }
+          & "$flutterRoot\bin\flutter.bat" precache --windows
+          if ($LASTEXITCODE -ne 0 -or
+              -not (Test-Path -LiteralPath "$flutterRoot\bin\cache\artifacts\engine\windows-arm64-release" -PathType Container)) {
+            throw "Flutter did not prepare the Windows ARM64 release engine"
           }
 
       - name: Patch sources for Flutter 3.44

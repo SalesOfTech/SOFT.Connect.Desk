@@ -10,4 +10,5 @@ fi
 system_tar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
 archive="$(cygpath -aw "$3")"
 target="$(cygpath -aw "$5")"
+mkdir -p -- "$(cygpath -au "$5")"
 exec env MSYS2_ARG_CONV_EXCL='*' "$system_tar" -xf "$archive" -C "$target"
