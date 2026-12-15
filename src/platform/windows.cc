@@ -342,6 +342,23 @@ extern "C"
         return strcmp(currentname, inputname) == 0 ? TRUE : FALSE;
     }
 
+    // Fail closed on UAC/Winlogon and when the calling thread is on another desktop.
+    BOOL deskOrdinaryInputDesktop()
+    {
+        HDESK input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+        if (!input)
+            return FALSE;
+        HDESK current = GetThreadDesktop(GetCurrentThreadId());
+        wchar_t input_name[64] = {};
+        wchar_t current_name[64] = {};
+        DWORD needed = 0;
+        BOOL ordinary = GetUserObjectInformationW(input, UOI_NAME, input_name, sizeof(input_name), &needed) &&
+            GetUserObjectInformationW(current, UOI_NAME, current_name, sizeof(current_name), &needed) &&
+            lstrcmpiW(input_name, L"Default") == 0 && lstrcmpiW(current_name, L"Default") == 0;
+        CloseDesktop(input);
+        return ordinary;
+    }
+
     // Switch the current thread into the input desktop
     bool
     selectInputDesktop()

@@ -1287,10 +1287,16 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
         return;
     }
 
-    #[cfg(windows)]
-    crate::platform::windows::try_change_desktop();
     let buttons = evt.mask >> 3;
     let evt_type = evt.mask & MOUSE_TYPE_MASK;
+    #[cfg(windows)]
+    if evt_type == MOUSE_TYPE_CLICK {
+        if !crate::platform::windows::desk_ordinary_input_desktop() {
+            return;
+        }
+    } else {
+        crate::platform::windows::try_change_desktop();
+    }
     let click = if evt_type == MOUSE_TYPE_CLICK {
         if !cfg!(target_os = "windows") || !evt.modifiers.is_empty() || evt.x < 0 || evt.y < 0 {
             return;

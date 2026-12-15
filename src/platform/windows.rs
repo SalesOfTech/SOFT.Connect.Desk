@@ -1035,6 +1035,13 @@ pub fn desktop_changed() -> bool {
     unsafe { inputDesktopSelected() == FALSE }
 }
 
+pub fn desk_ordinary_input_desktop() -> bool {
+    extern "C" {
+        fn deskOrdinaryInputDesktop() -> BOOL;
+    }
+    unsafe { deskOrdinaryInputDesktop() != FALSE }
+}
+
 pub fn try_change_desktop() -> bool {
     unsafe {
         if inputDesktopSelected() == FALSE {

@@ -344,7 +344,7 @@ class OperatorMcpServer {
     },
     {
       'name': 'desk_input',
-      'description': 'Send one click, scroll, key, or text action to a shared desktop with approved input.',
+      'description': 'Send one mouse move, click, scroll, key, text, or named application shortcut to a shared desktop with approved input.',
       'inputSchema': {
         'type': 'object',
         'required': ['session_id', 'frame', 'input'],
@@ -357,15 +357,19 @@ class OperatorMcpServer {
             'required': ['action'],
             'additionalProperties': false,
             'properties': {
-              'action': {'enum': ['click', 'scroll', 'key', 'text']},
-              'x': {'type': 'integer', 'description': 'Pixel x for click or scroll.'},
-              'y': {'type': 'integer', 'description': 'Pixel y for click or scroll.'},
+              'action': {'enum': ['move', 'click', 'scroll', 'key', 'text', 'shortcut']},
+              'x': {'type': 'integer', 'description': 'Pixel x for move, click, or scroll.'},
+              'y': {'type': 'integer', 'description': 'Pixel y for move, click, or scroll.'},
               'button': {'enum': ['left', 'right'], 'description': 'Required for click.'},
               'ticks': {'type': 'integer', 'minimum': -5, 'maximum': 5, 'description': 'Required for scroll.'},
               'key': {
                 'enum': ['enter', 'escape', 'tab', 'backspace', 'delete', 'space',
                   'home', 'end', 'page_up', 'page_down', 'up', 'down', 'left', 'right'],
                 'description': 'Required for the key action.',
+              },
+              'shortcut': {
+                'enum': ['select_all', 'save', 'find', 'undo'],
+                'description': 'Required for the shortcut action. Windows application shortcuts only; no system shortcuts.',
               },
               'text': {'type': 'string', 'maxLength': 2048, 'description': 'Required for the text action.'},
             },
