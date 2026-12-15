@@ -489,37 +489,40 @@ def prepare_resources():
         return False
 
 
+def read_process_output(dist_app, flag):
+    process = subprocess.run(
+        [str(dist_app), flag],
+        cwd=dist_app.parent,
+        capture_output=True,
+        check=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    return process.stdout.strip()
+
+
 def init_global_vars(dist_dir, app_name, args):
     dist_app = dist_dir.joinpath(app_name + ".exe")
-
-    def read_process_output(args):
-        process = subprocess.Popen(
-            f"{dist_app} {args}",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            shell=True,
-        )
-        output, _ = process.communicate()
-        return output.decode("utf-8").strip()
 
     global g_version
     global g_display_version
     global g_build_date
-    g_display_version = args.version.strip()
-    if g_display_version == "":
-        g_display_version = read_process_output("--version")
     try:
-        g_version = to_msi_version(g_display_version)
+        display_version = args.version.strip() or read_process_output(dist_app, "--version")
+        version = to_msi_version(display_version)
+        build_date = read_process_output(dist_app, "--build-date")
+    except (OSError, UnicodeError, subprocess.SubprocessError) as error:
+        print(f"Error: could not read package metadata from {dist_app}: {error}")
+        return False
     except ValueError as error:
         print(f"Error: {error}")
         return False
 
-    g_build_date = read_process_output("--build-date")
-    build_date_pattern = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
-    if not build_date_pattern.match(g_build_date):
-        print(f"Error: build date {g_build_date} not found in {dist_app}")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", build_date):
+        print(f"Error: invalid build date reported by {dist_app}")
         return False
 
+    g_display_version, g_version, g_build_date = display_version, version, build_date
     return True
 
 
