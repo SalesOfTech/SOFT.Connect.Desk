@@ -929,27 +929,17 @@ jobs:
     steps:
       - name: Checkout the artifact verifier
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: Test release artifact staging
+        shell: bash
+        run: bash .github/scripts/test-stage-desktop-assets.sh
       - name: Download candidate packages
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: SOFT.Connect.Desk-*
           path: candidate-downloads
-      - name: Verify package names and coverage without publishing a release
+      - name: Verify package coverage and DMG checksums without publishing a release
         shell: bash
-        run: |
-          set -euo pipefail
-          staging="${RUNNER_TEMP}/desktop-candidate"
-          mkdir -p "${staging}"
-          while IFS= read -r -d '' asset; do
-            name="${asset##*/}"
-            if [[ -e "${staging}/${name}" ]]; then
-              printf 'Duplicate desktop package: %s\n' "${name}" >&2
-              exit 1
-            fi
-            cp -- "${asset}" "${staging}/${name}"
-          done < <(find candidate-downloads -type f \
-            \( -name 'SOFT.Connect.Desk-Support-*' -o -name 'SOFT.Connect.Desk-Operator-*' \) -print0)
-          bash .github/scripts/verify-desktop-assets.sh "${staging}"
+        run: bash .github/scripts/stage-desktop-assets.sh candidate-downloads "${RUNNER_TEMP}/desktop-candidate"
 
   release:
     name: Publish GitHub Release
@@ -988,23 +978,7 @@ jobs:
           fi
 
           staging="${RUNNER_TEMP}/release-staging"
-          mkdir -p "${staging}"
-
-          while IFS= read -r -d '' source_file; do
-            file_name="$(basename "${source_file}")"
-            destination="${staging}/${file_name}"
-            if [[ -e "${destination}" ]]; then
-              echo "Duplicate release filename: ${file_name}" >&2
-              exit 1
-            fi
-            cp "${source_file}" "${destination}"
-          done < <(
-            find release-downloads -type f \
-              \( -iname 'SOFT.Connect.Desk-Support-*' -o -iname 'SOFT.Connect.Desk-Operator-*' \) \
-              -print0
-          )
-
-          bash .github/scripts/verify-desktop-assets.sh "${staging}"
+          bash .github/scripts/stage-desktop-assets.sh release-downloads "${staging}"
 
           source_archive="${staging}/SOFT.Connect.Desk-${GITHUB_REF_NAME}-source.tar.gz"
           git ls-files --recurse-submodules -z \
