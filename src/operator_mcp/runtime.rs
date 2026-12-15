@@ -136,6 +136,13 @@ impl Active {
         self.lease.owns_input(now) || self.lease.can_control(&self.window, true, now)
     }
 
+    fn local_clipboard_allowed(&self) -> bool {
+        self.session.get_toggle_option("disable-clipboard".to_owned()) &&
+            self.session.server_clipboard_enabled.read().is_ok_and(|allowed| *allowed) &&
+            self.session.lc.read().is_ok_and(|config|
+                config.peer_info.as_ref().is_some_and(super::input::local_clipboard_supported))
+    }
+
     fn allow_assistance(&mut self, now: Instant) -> Result<(), &'static str> {
         let keyboard_allowed = self.keyboard_allowed();
         self.lease.allow_assisted_input(&self.window, keyboard_allowed, now)
@@ -387,6 +394,9 @@ fn send_input(window: SessionID, grant: Uuid, request: InputRequest) -> Result<V
         if !share.lease.can_control(&window, share.keyboard_allowed(), now) {
             return Err("Input needs a current Windows Support build and approval in Operator.");
         }
+        if request.input.uses_local_clipboard() && !share.local_clipboard_allowed() {
+            return Err("Local copy/paste needs updated Windows Support, clipboard permission, and clipboard sync disabled in this connection.");
+        }
         if share.last_input.is_some_and(|last| now - last < INPUT_INTERVAL) {
             return Err("Input is rate limited; try again shortly.");
         }
@@ -442,6 +452,7 @@ fn describe(window: SessionID, session: &FlutterSession, share: Option<&Active>,
         "active": window == current,
         "view": share.is_some(),
         "input": controlling,
+        "clipboard_actions": controlling && share.is_some_and(|share| share.local_clipboard_allowed()),
         "exclusive_input": controlling && share.is_some_and(|share| share.lease.owns_input(now)),
         "awaiting_confirmation": waiting,
         "actions": if controlling { &["desk_status", "desk_frame", "desk_input", "desk_release"][..] }

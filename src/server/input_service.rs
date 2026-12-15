@@ -2578,6 +2578,13 @@ pub fn handle_key_(evt: &KeyEvent) {
     }
 }
 
+pub(super) fn valid_local_clipboard_shortcut(evt: &KeyEvent) -> bool {
+    evt.ordinary_desktop_only && evt.press && !evt.down &&
+        evt.mode.enum_value() == Ok(KeyboardMode::Legacy) &&
+        matches!(evt.union.as_ref(), Some(key_event::Union::Chr(99 | 118))) &&
+        matches!(evt.modifiers.as_slice(), [modifier] if modifier.enum_value() == Ok(ControlKey::Control))
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn lock_screen_2() {
     lock_screen().await;

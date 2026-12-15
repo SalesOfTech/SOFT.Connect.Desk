@@ -314,6 +314,7 @@ message KeyEvent {
   repeated ControlKey modifiers = 8;
   KeyboardMode mode = 9;
   bool ordinary_desktop_only = 10;
+  bool local_clipboard_shortcut = 11;
 }
 
 message CursorData {

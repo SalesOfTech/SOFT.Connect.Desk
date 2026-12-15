@@ -368,8 +368,8 @@ class OperatorMcpServer {
                 'description': 'Required for the key action.',
               },
               'shortcut': {
-                'enum': ['select_all', 'save', 'find', 'undo'],
-                'description': 'Required for the shortcut action. Windows application shortcuts only; no system shortcuts.',
+                'enum': ['select_all', 'save', 'find', 'undo', 'copy_selection', 'paste_clipboard'],
+                'description': 'Windows application shortcuts only. Copy/paste stays inside the remote session, requires clipboard_actions:true and an explicit user request.',
               },
               'text': {'type': 'string', 'maxLength': 2048, 'description': 'Required for the text action.'},
             },

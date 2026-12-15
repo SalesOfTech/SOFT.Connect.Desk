@@ -2078,6 +2078,8 @@ impl Connection<'_> {
         {
             platform_additions.insert("soft_desk_click_v1".into(), json!(true));
             platform_additions.insert("soft_desk_ordinary_input_v1".into(), json!(true));
+            platform_additions.insert("soft_desk_local_clipboard_v1".into(), json!(true));
+            platform_additions.insert("soft_desk_local_clipboard_allowed".into(), json!(self.clipboard));
             platform_additions.insert(
                 "is_installed".into(),
                 json!(crate::platform::is_installed()),
@@ -3493,6 +3495,11 @@ impl Connection<'_> {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 Some(message::Union::KeyEvent(me)) => {
                     if self.is_authed_view_camera_conn() {
+                        return true;
+                    }
+                    if me.local_clipboard_shortcut &&
+                        (!cfg!(windows) || !self.clipboard || !self.disable_clipboard ||
+                            !super::input_service::valid_local_clipboard_shortcut(&me)) {
                         return true;
                     }
                     if self.peer_keyboard_enabled() {

@@ -16,13 +16,15 @@ pub(super) enum Input {
     Text { text: String },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Shortcut {
     SelectAll,
     Save,
     Find,
     Undo,
+    CopySelection,
+    PasteClipboard,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +54,10 @@ pub(super) enum Key {
 }
 
 impl Input {
+    pub(super) fn uses_local_clipboard(&self) -> bool {
+        matches!(self, Self::Shortcut { shortcut: Shortcut::CopySelection | Shortcut::PasteClipboard })
+    }
+
     pub(super) fn messages(self, width: u32, height: u32) -> Result<Vec<Message>, &'static str> {
         let validate_position = |x: i32, y: i32| {
             if x < 0 || y < 0 || x as u32 >= width || y as u32 >= height {
@@ -109,12 +115,15 @@ impl Input {
                 let mut event = KeyEvent::new();
                 event.press = true;
                 event.mode = KeyboardMode::Legacy.into();
+                event.local_clipboard_shortcut = matches!(shortcut, Shortcut::CopySelection | Shortcut::PasteClipboard);
                 event.modifiers.push(ControlKey::Control.into());
                 event.set_chr(match shortcut {
                     Shortcut::SelectAll => 'a',
                     Shortcut::Save => 's',
                     Shortcut::Find => 'f',
                     Shortcut::Undo => 'z',
+                    Shortcut::CopySelection => 'c',
+                    Shortcut::PasteClipboard => 'v',
                 } as u32);
                 vec![keyboard(event)]
             }
@@ -134,6 +143,12 @@ pub(super) fn ordinary_input_supported(peer: &PeerInfo) -> bool {
     peer.platform.eq_ignore_ascii_case("windows") && peer.platform_additions.len() <= 16_384 &&
         serde_json::from_str::<serde_json::Value>(&peer.platform_additions).ok()
             .and_then(|caps| caps.get("soft_desk_ordinary_input_v1").and_then(|value| value.as_bool())) == Some(true)
+}
+
+pub(super) fn local_clipboard_supported(peer: &PeerInfo) -> bool {
+    ordinary_input_supported(peer) &&
+        serde_json::from_str::<serde_json::Value>(&peer.platform_additions).ok()
+            .and_then(|caps| caps.get("soft_desk_local_clipboard_v1").and_then(|value| value.as_bool())) == Some(true)
 }
 
 fn keyboard(mut event: KeyEvent) -> Message {
@@ -186,5 +201,18 @@ mod tests {
         assert!(ordinary_input_supported(&peer));
         peer.platform = "Linux".into();
         assert!(!ordinary_input_supported(&peer));
+    }
+
+    #[test]
+    fn local_clipboard_shortcuts_mark_only_copy_and_paste_keys() {
+        for (command, key) in [(Shortcut::CopySelection, b'c'), (Shortcut::PasteClipboard, b'v')] {
+            let request = Input::Shortcut { shortcut: command };
+            assert!(request.uses_local_clipboard());
+            let packets = request.messages(1, 1).unwrap();
+            let event = packets[0].key_event();
+            assert!(event.ordinary_desktop_only && event.local_clipboard_shortcut && event.press);
+            assert_eq!(event.chr(), u32::from(key));
+        }
+        assert!(!Input::Shortcut { shortcut: Shortcut::Save }.uses_local_clipboard());
     }
 }
