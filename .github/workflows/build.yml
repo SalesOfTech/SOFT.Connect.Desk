@@ -921,6 +921,36 @@ jobs:
           path: dist/macos
           if-no-files-found: error
 
+  verify-desktop-candidate:
+    name: Verify the complete desktop candidate
+    if: github.event_name == 'workflow_dispatch' && inputs.role == 'all' && inputs.platform == 'all' && inputs.package == 'all'
+    needs: [windows, windows-arm64, macos]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout the artifact verifier
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: Download candidate packages
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: SOFT.Connect.Desk-*
+          path: candidate-downloads
+      - name: Verify package names and coverage without publishing a release
+        shell: bash
+        run: |
+          set -euo pipefail
+          staging="${RUNNER_TEMP}/desktop-candidate"
+          mkdir -p "${staging}"
+          while IFS= read -r -d '' asset; do
+            name="${asset##*/}"
+            if [[ -e "${staging}/${name}" ]]; then
+              printf 'Duplicate desktop package: %s\n' "${name}" >&2
+              exit 1
+            fi
+            cp -- "${asset}" "${staging}/${name}"
+          done < <(find candidate-downloads -type f \
+            \( -name 'SOFT.Connect.Desk-Support-*' -o -name 'SOFT.Connect.Desk-Operator-*' \) -print0)
+          bash .github/scripts/verify-desktop-assets.sh "${staging}"
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
